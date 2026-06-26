@@ -660,6 +660,114 @@ class CliTests(unittest.TestCase):
         self.assertIn("Knuth agent ready", output.getvalue())
         self.assertIn("real-ish: hello", output.getvalue())
 
+    def test_tty_run_uses_async_workbench(self) -> None:
+        called = []
+
+        async def runtime_factory() -> _StreamingFakeRuntime:
+            return _StreamingFakeRuntime()
+
+        async def fake_workbench(
+            runtime, console, *, current_run_id=None, current_status=None
+        ) -> int:
+            called.append((runtime, console, current_run_id, current_status))
+            return 0
+
+        with (
+            patch("knuth_cli.repl._stdio_is_interactive", return_value=True),
+            patch("knuth_cli.async_workbench.run_async_workbench", fake_workbench),
+        ):
+            exit_code = main(["run"], runtime_factory=runtime_factory)
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(len(called), 1)
+        self.assertIsNone(called[0][2])
+        self.assertIsNone(called[0][3])
+
+    def test_tty_run_reenters_actionable_run_before_workbench(self) -> None:
+        called = []
+
+        class Runtime(_StreamingFakeRuntime):
+            async def runs(self, limit=20):
+                return [type("Run", (), {"id": "run-paused", "status": RunStatus.PAUSED})()]
+
+            async def status(self, run_id: str):
+                return RunStatus.PAUSED
+
+        async def runtime_factory() -> Runtime:
+            return Runtime()
+
+        async def fake_workbench(
+            runtime, console, *, current_run_id=None, current_status=None
+        ) -> int:
+            called.append((current_run_id, current_status))
+            return 0
+
+        with (
+            patch("knuth_cli.repl._stdio_is_interactive", return_value=True),
+            patch("knuth_cli.repl._make_prompt_input", return_value=object()),
+            patch("knuth_cli.async_workbench.run_async_workbench", fake_workbench),
+        ):
+            exit_code = main(["run"], runtime_factory=runtime_factory)
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(called, [("run-paused", RunStatus.PAUSED)])
+
+    def test_tty_run_hands_waiting_approval_to_workbench_without_prompt_toolkit(self) -> None:
+        called = []
+
+        class Runtime(_StreamingFakeRuntime):
+            async def runs(self, limit=20):
+                return [
+                    type("Run", (), {"id": "run-approval", "status": RunStatus.WAITING_APPROVAL})()
+                ]
+
+            async def status(self, run_id: str):
+                return RunStatus.WAITING_APPROVAL
+
+        async def runtime_factory() -> Runtime:
+            return Runtime()
+
+        async def fake_workbench(
+            runtime, console, *, current_run_id=None, current_status=None
+        ) -> int:
+            called.append((current_run_id, current_status))
+            return 0
+
+        with (
+            patch("knuth_cli.repl._stdio_is_interactive", return_value=True),
+            patch(
+                "knuth_cli.repl._make_prompt_input",
+                side_effect=AssertionError("prompt_toolkit should not start"),
+            ),
+            patch("knuth_cli.async_workbench.run_async_workbench", fake_workbench),
+        ):
+            exit_code = main(["run"], runtime_factory=runtime_factory)
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(called, [("run-approval", RunStatus.WAITING_APPROVAL)])
+
+    def test_tty_workbench_start_failure_is_reported_without_repl_fallback(self) -> None:
+        output = io.StringIO()
+
+        async def runtime_factory() -> _StreamingFakeRuntime:
+            return _StreamingFakeRuntime()
+
+        async def broken_workbench(
+            runtime, console, *, current_run_id=None, current_status=None
+        ) -> int:
+            raise RuntimeError("textual failed")
+
+        with (
+            patch("knuth_cli.repl._stdio_is_interactive", return_value=True),
+            patch("knuth_cli.async_workbench.run_async_workbench", broken_workbench),
+            contextlib.redirect_stdout(output),
+        ):
+            exit_code = main(["run"], runtime_factory=runtime_factory)
+
+        self.assertEqual(exit_code, 1)
+        self.assertIn("Could not start AsyncCLIWorkbench", output.getvalue())
+        self.assertNotIn("Knuth agent ready", output.getvalue())
+
     def test_interactive_prompt_ctrl_c_stays_in_repl(self) -> None:
         output = io.StringIO()
         prompt_input = _FakePromptInput(
@@ -1347,6 +1455,8 @@ class CompletionTests(unittest.TestCase):
     def test_completes_slash_commands(self) -> None:
         self.assertIn("/resume", self._texts("/res"))
         self.assertIn("/usage", self._texts("/us"))
+        self.assertIn("/pending", self._texts("/pen"))
+        self.assertIn("/interrupt", self._texts("/int"))
 
     def test_completes_run_ids_from_snapshot(self) -> None:
         manager = CompletionManager()

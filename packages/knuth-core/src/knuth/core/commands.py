@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from typing import Any
 
 from pydantic import Field
 
@@ -47,6 +46,8 @@ DEFAULT_BUILTIN_COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec(name="status", description="Show the current run status", source="builtin"),
     CommandSpec(name="skill", description="Request a skill by name", source="builtin"),
     CommandSpec(name="usage", description="Show token usage for a run", source="builtin"),
+    CommandSpec(name="pending", description="Show or clear queued follow-up input", source="builtin"),
+    CommandSpec(name="interrupt", description="Stop the active run invocation", source="builtin"),
     CommandSpec(name="exit", description="Leave the session", source="builtin"),
     CommandSpec(name="quit", description="Leave the session", source="builtin"),
 )

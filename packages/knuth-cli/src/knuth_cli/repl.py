@@ -84,8 +84,10 @@ def _stdio_is_interactive(console: Console) -> bool:
 async def _reenter_actionable(
     runtime: AgentRuntime,
     console: Console,
-    allowed_tools: set[str],
-    prompt_input: PromptInput,
+    allowed_tools: set[str] | None,
+    prompt_input: PromptInput | None,
+    *,
+    resolve_approvals: bool = True,
 ) -> str | None:
     """On entering interactive mode, restore the latest actionable run.
 
@@ -119,6 +121,10 @@ async def _reenter_actionable(
         console.print(
             Text(f"Resuming run {run.id}, waiting for approval:", style="yellow")
         )
+        if not resolve_approvals:
+            return run.id
+        if allowed_tools is None or prompt_input is None:
+            return run.id
         await _resolve_approvals(
             runtime,
             console,
@@ -156,6 +162,41 @@ async def _reenter_actionable(
 
 
 async def run_interactive(runtime: AgentRuntime, console: Console) -> int:
+    if _stdio_is_interactive(console):
+        from knuth_cli.async_workbench import run_async_workbench
+
+        try:
+            session_run_id = await _reenter_actionable(
+                runtime,
+                console,
+                None,
+                None,
+                resolve_approvals=False,
+            )
+            session_status = (
+                await runtime.status(session_run_id)
+                if session_run_id is not None
+                else None
+            )
+            return await run_async_workbench(
+                runtime,
+                console,
+                current_run_id=session_run_id,
+                current_status=session_status,
+            )
+        except Exception as exc:
+            console.print(
+                Text(
+                    "Could not start AsyncCLIWorkbench: "
+                    f"{exc.__class__.__name__}: {exc}",
+                    style="bold red",
+                )
+            )
+            console.print(
+                Text("Use non-TTY input or `knuth run --once` for the compatible path.", style="dim")
+            )
+            return 1
+
     console.print(Text(_BANNER, style="bold"))
     allowed_tools: set[str] = set()
     history = _make_prompt_history()

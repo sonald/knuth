@@ -84,6 +84,26 @@ _Avoid_: raw runtime, application object, terminal object, transport adapter
 An `InteractiveCommand` that requests use of a skill. It does not execute the skill tool, load skill content, or forge a tool result itself; it compiles the invocation into a model-visible user turn that asks the agent to invoke the existing skill tool.
 _Avoid_: skill execution path, direct SKILL.md injection, host-side tool result
 
+**QueuedFollowUp**:
+User-authored ordinary prompt text, or model-visible command text compiled from an interactive command, received while a `RunInvocation` for the same interactive conversation is still active. The host accumulates such text into one pending follow-up separated by blank lines, exposes it for host-side inspection or clearing, and turns it into a single normal `continue_run` only after the active invocation reaches a state where new user input is allowed; it is retained but not sent while the run is waiting for approval or an out-of-process tool result.
+_Avoid_: concurrent prompt, mid-stream append, background run, immediate interrupt
+
+**ImmediateCommand**:
+An `InteractiveCommand` that may execute while a `RunInvocation` is active because it only observes or controls host/runtime state and does not add model-visible input. Model-visible commands, including `SkillCommand`, follow the same pending-input path as ordinary text when active work is running.
+_Avoid_: background command, concurrent model command, command queue bypass
+
+**UsageSnapshot**:
+The host-readable token usage view for a run, made only from model/provider usage facts that Knuth has actually observed. While a model request is still streaming, the snapshot may say that the active request is unfinalized, but it must not invent estimated token totals.
+_Avoid_: live token estimator, billing forecast, output-character counter
+
+**AsyncCLIWorkbench**:
+The interactive CLI presentation where a user-editable input area remains available while the active run's output stream continues rendering in the same terminal application. It separates composing/submitting input from observing live output, so submitting text during active work creates host-side input or command actions rather than corrupting the output stream.
+_Avoid_: blocking prompt, background print interleaving, debug-only event TUI
+
+**WorkbenchInputEvent**:
+A CLI-host internal event used by `AsyncCLIWorkbench` to represent submitted text, pending-follow-up changes, immediate command requests, and local control gestures. It is not a `RuntimeEvent`, not durable history, and not visible outside the CLI host boundary.
+_Avoid_: pending runtime event, durable input event, model message
+
 **ProjectKey**:
 A stable workspace identity used to scope CLI-owned user state such as prompt history. It represents the project the user is operating in, not merely the process's current directory, so moving between subdirectories of the same project should not fragment project-scoped state.
 _Avoid_: current working directory, history file path, run id, session id

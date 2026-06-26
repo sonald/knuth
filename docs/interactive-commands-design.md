@@ -240,6 +240,8 @@ v1 保留当前已有 commands，并新增 skill fallback 与 usage：
 /status
 /skill
 /usage
+/pending
+/interrupt
 /exit
 /quit
 ```
@@ -293,7 +295,7 @@ cost_usd, if present
 
 不做本地 token 估算。provider 未返回的字段显示 unavailable。
 
-`RUNNING` run 只展示已经完成并写入 ledger 的 `model.completed.usage`，不等待 live generation 结束。
+`RUNNING` run 在阻塞 REPL 中只展示已经完成并写入 ledger 的 `model.completed.usage`，不等待 live generation 结束。Textual `AsyncCLIWorkbench` 中的 live `/usage` 语义由 [Async CLI Workbench Design](async-cli-workbench-design.md) 扩展：默认目标是当前 live run，并可显示 active request 尚未结算，但仍不做本地 token 估算。
 
 第一版 `/usage` 聚合放 host command handler，直接读取 `runtime.events(run_id)` 并筛选 `model.completed`，不新增 runtime usage API。
 

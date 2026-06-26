@@ -59,16 +59,15 @@ class CliReplPtyTests(unittest.TestCase):
         )
         os.close(slave_fd)
         try:
-            output = _read_until(master_fd, b"knuth", timeout=15)
-            self.assertIn(b"Knuth agent ready", output)
+            output = _read_until(master_fd, b"Message Knuth", timeout=15)
+            self.assertIn(b"AsyncCLIWorkbench", output)
 
             os.write(master_fd, b"\x03")
-            _read_until(master_fd, b"knuth", timeout=5)
+            _read_until(master_fd, b"no active run", timeout=5)
             os.write(master_fd, b"/exit\r")
 
-            try:
-                exit_code = process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
+            exit_code = _wait_with_pty_drain(process, master_fd, timeout=10)
+            if exit_code is None:
                 self.fail("knuth run did not exit after prompt Ctrl-C then /exit")
             self.assertEqual(exit_code, 0)
         finally:
@@ -300,6 +299,24 @@ def _read_until(fd: int, needle: bytes, *, timeout: float) -> bytes:
         if needle in output:
             return output
     return b"".join(chunks)
+
+
+def _wait_with_pty_drain(
+    process: subprocess.Popen[bytes], fd: int, *, timeout: float
+) -> int | None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        exit_code = process.poll()
+        if exit_code is not None:
+            return exit_code
+        readable, _, _ = select.select([fd], [], [], 0.1)
+        if not readable:
+            continue
+        try:
+            os.read(fd, 4096)
+        except OSError:
+            return process.poll()
+    return process.poll()
 
 
 def _terminate_process(process: subprocess.Popen[bytes]) -> None:

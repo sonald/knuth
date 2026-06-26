@@ -847,6 +847,7 @@ dependencies = [
     { name = "platformdirs" },
     { name = "prompt-toolkit" },
     { name = "pyyaml" },
+    { name = "textual" },
 ]
 
 [package.metadata]
@@ -859,6 +860,7 @@ requires-dist = [
     { name = "platformdirs", specifier = ">=4.0.0" },
     { name = "prompt-toolkit", specifier = ">=3.0.50" },
     { name = "pyyaml", specifier = ">=6.0" },
+    { name = "textual", specifier = ">=8.2.7" },
 ]
 
 [[package]]

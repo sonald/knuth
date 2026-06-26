@@ -43,7 +43,9 @@ from knuth.core.runtime_events import (
     InsertPosition,
     ToolBatchClosedDraft,
     ToolBatchPlannedDraft,
+    ToolInvocationAwaitingExternalResultDraft,
     ToolInvocationCompletedDraft,
+    ToolInvocationMarkedUnknownDraft,
     ToolInvocationStartedDraft,
     ToolProposedDraft,
     UserMessageDraft,
@@ -76,7 +78,6 @@ from knuth_runtime import (
 from knuth_runtime.context import (
     ContextBuilder,
     StaticSectionProvider,
-    TapeMessage,
     assemble_preamble,
     project_messages_from_events,
     raw_ledger_messages_from_events,
@@ -1123,6 +1124,179 @@ def _build_runtime(client, section_providers=None, message_middlewares=None):
 
 
 class EventDrivenRuntimeTests(unittest.TestCase):
+    def test_runtime_cancel_records_cancelled_status(self) -> None:
+        async def scenario():
+            ledger = MemoryRunLedger()
+            runtime = build_memory_runtime(
+                inference_client=StreamingTextClient(["unused"]),
+                inference_config=InferenceConfig(),
+                ledger=ledger,
+            )
+            run = await ledger.create_run("hello")
+            status = await runtime.cancel(run.id, "user_cancel")
+            fetched = await ledger.get_run(run.id)
+            events = await ledger.list_events(run.id)
+            return status, fetched.status, [event.type for event in events]
+
+        status, stored_status, event_types = anyio.run(scenario)
+
+        self.assertEqual(status, RunStatus.CANCELLED)
+        self.assertEqual(stored_status, RunStatus.CANCELLED)
+        self.assertIn("run.cancelled", event_types)
+
+    def test_runtime_cancel_resolves_pending_approvals(self) -> None:
+        async def scenario():
+            with tempfile.TemporaryDirectory() as workspace:
+                target = str(Path(workspace, "x.txt"))
+                runtime = _build_runtime(
+                    ScriptedInferenceClient(
+                        [
+                            InferenceMessage(
+                                role=InferenceRole.ASSISTANT,
+                                tool_calls=[
+                                    CoreToolCall(
+                                        tool_call_id="call-write",
+                                        name="write_file",
+                                        arguments={"path": target, "content": "hello"},
+                                    )
+                                ],
+                            )
+                        ]
+                    )
+                )
+                first = await runtime.run_once("write x")
+                pending = await runtime.pending_approvals(first.run_id)
+                status = await runtime.cancel(first.run_id, "user_cancel")
+                pending_after = await runtime.pending_approvals(first.run_id)
+                state = await runtime.run_state(first.run_id)
+                return runtime, pending[0].id, status, pending_after, state.open_batch
+
+        runtime, approval_id, status, pending_after, open_batch = anyio.run(scenario)
+
+        self.assertEqual(status, RunStatus.CANCELLED)
+        self.assertEqual(pending_after, [])
+        self.assertIsNone(open_batch)
+        with self.assertRaises(LedgerError):
+            anyio.run(runtime.approve, approval_id)
+
+    def test_runtime_cancel_resolves_waiting_tool_result_batch(self) -> None:
+        async def scenario():
+            ledger = MemoryRunLedger()
+            runtime = build_memory_runtime(
+                inference_client=StreamingTextClient(["unused"]),
+                inference_config=InferenceConfig(),
+                ledger=ledger,
+            )
+            args = {"path": "x.txt", "content": "hello"}
+            run_id = await _setup_proposed_batch(
+                ledger,
+                decision=ToolCallDecision.ALLOWED,
+                args=args,
+            )
+            await ledger.apply(
+                run_id,
+                ToolInvocationAwaitingExternalResultDraft(
+                    tool_call_id="c1",
+                    tool_name="write_file",
+                    args=args,
+                ),
+            )
+            status = await runtime.cancel(run_id, "user_cancel")
+            state = await runtime.run_state(run_id)
+            invocation = await ledger.get_invocation("c1")
+            return status, state.open_batch, invocation
+
+        status, open_batch, invocation = anyio.run(scenario)
+
+        self.assertEqual(status, RunStatus.CANCELLED)
+        self.assertIsNone(open_batch)
+        self.assertEqual(invocation.status, ToolInvocationStatus.FAILED)
+        self.assertTrue(invocation.observation_recorded)
+
+    def test_runtime_cancel_resolves_running_and_unknown_invocations(self) -> None:
+        async def scenario():
+            running_ledger = MemoryRunLedger()
+            running_runtime = build_memory_runtime(
+                inference_client=StreamingTextClient(["unused"]),
+                inference_config=InferenceConfig(),
+                ledger=running_ledger,
+            )
+            running_id = await _setup_proposed_batch(
+                running_ledger, decision=ToolCallDecision.ALLOWED
+            )
+            await running_ledger.apply(
+                running_id, ToolInvocationStartedDraft(tool_call_id="c1", attempt=1)
+            )
+            running_status = await running_runtime.cancel(running_id, "user_cancel")
+            running_state = await running_runtime.run_state(running_id)
+            running_invocation = await running_ledger.get_invocation("c1")
+
+            unknown_ledger = MemoryRunLedger()
+            unknown_runtime = build_memory_runtime(
+                inference_client=StreamingTextClient(["unused"]),
+                inference_config=InferenceConfig(),
+                ledger=unknown_ledger,
+            )
+            unknown_id = await _setup_proposed_batch(
+                unknown_ledger, decision=ToolCallDecision.ALLOWED, tool_name="read_file"
+            )
+            await unknown_ledger.apply(
+                unknown_id, ToolInvocationStartedDraft(tool_call_id="c1", attempt=1)
+            )
+            await unknown_ledger.apply(
+                unknown_id,
+                ToolInvocationMarkedUnknownDraft(
+                    tool_call_id="c1", reason="indeterminate"
+                ),
+            )
+            unknown_status = await unknown_runtime.cancel(unknown_id, "user_cancel")
+            unknown_state = await unknown_runtime.run_state(unknown_id)
+            unknown_invocation = await unknown_ledger.get_invocation("c1")
+            return (
+                running_status,
+                running_state.open_batch,
+                running_invocation.status,
+                running_invocation.observation_recorded,
+                unknown_status,
+                unknown_state.open_batch,
+                unknown_invocation.status,
+                unknown_invocation.observation_recorded,
+            )
+
+        result = anyio.run(scenario)
+
+        self.assertEqual(result[0], RunStatus.CANCELLED)
+        self.assertIsNone(result[1])
+        self.assertEqual(result[2], ToolInvocationStatus.FAILED)
+        self.assertTrue(result[3])
+        self.assertEqual(result[4], RunStatus.CANCELLED)
+        self.assertIsNone(result[5])
+        self.assertEqual(result[6], ToolInvocationStatus.FAILED)
+        self.assertTrue(result[7])
+
+    def test_runtime_cancel_interrupts_live_session_before_durable_cancel(self) -> None:
+        async def scenario():
+            ledger = MemoryRunLedger()
+            runtime = build_memory_runtime(
+                inference_client=StreamingTextClient(["unused"]),
+                inference_config=InferenceConfig(),
+                ledger=ledger,
+            )
+            run = await ledger.create_run("hello")
+            interrupted: list[str] = []
+            runtime._live_sessions[run.id] = type(
+                "LiveSession",
+                (),
+                {"interrupt": lambda self, reason: interrupted.append(reason)},
+            )()
+            status = await runtime.cancel(run.id, "user_cancel")
+            return status, interrupted
+
+        status, interrupted = anyio.run(scenario)
+
+        self.assertEqual(status, RunStatus.CANCELLED)
+        self.assertEqual(interrupted, ["user_cancel"])
+
     def test_after_user_message_committed_receives_turn_start_id(self) -> None:
         class RecorderMiddleware(MessageMiddleware):
             name = "turn_start_recorder"
