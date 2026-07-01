@@ -11,7 +11,7 @@ from knuth.core.events import (
     RuntimeEvent,
 )
 from knuth.core.invocations import Approval, ToolInvocation
-from knuth.core.messages import InferenceMessage, InferenceRole
+from knuth.core.messages import InferenceMessage, InferenceRole, UserImageInput
 from knuth.core.runs import AgentRun
 from knuth.core.skills import SkillInfo
 from knuth.core.runtime_events import (
@@ -92,8 +92,10 @@ class AgentRuntime:
         self._default_listeners = tuple(default_listeners)
         self._live_sessions: dict[str, RunSession] = {}
 
-    async def run_once(self, prompt: str) -> RunResult:
-        async with self.start(prompt) as session:
+    async def run_once(
+        self, prompt: str, *, images: Iterable[UserImageInput] = ()
+    ) -> RunResult:
+        async with self.start(prompt, images=images) as session:
             return await session.result()
 
     def start(
@@ -102,6 +104,7 @@ class AgentRuntime:
         *,
         run_id: str | None = None,
         listeners: Iterable[RuntimeEventListener] = (),
+        images: Iterable[UserImageInput] = (),
     ) -> RunSession:
         return RunSession(
             mode="start",
@@ -112,6 +115,7 @@ class AgentRuntime:
             listeners=(*self._default_listeners, *listeners),
             on_entered=self._track_session,
             on_exited=self._untrack_session,
+            images=images,
         )
 
     def continue_run(
@@ -120,6 +124,7 @@ class AgentRuntime:
         prompt: str,
         *,
         listeners: Iterable[RuntimeEventListener] = (),
+        images: Iterable[UserImageInput] = (),
     ) -> RunSession:
         return RunSession(
             mode="continue",
@@ -130,6 +135,7 @@ class AgentRuntime:
             listeners=(*self._default_listeners, *listeners),
             on_entered=self._track_session,
             on_exited=self._untrack_session,
+            images=images,
         )
 
     def resume(
@@ -345,6 +351,17 @@ class AgentRuntime:
 
     async def events(self, run_id: str) -> list[RuntimeEvent]:
         return await self._services.ledger.list_events(run_id)
+
+    async def read_artifact(
+        self, run_id: str, artifact_id: str
+    ) -> tuple[bytes, str | None]:
+        """Return ``(raw_bytes, media_type)`` for a stored artifact.
+
+        Serves image artifacts uploaded as user input (``put_bytes``); those
+        carry a concrete ``media_type``. Missing artifacts raise ``KeyError``.
+        """
+        store = self._services.artifact_store
+        return await store.read_bytes_with_meta(run_id, artifact_id)
 
     async def messages(self, run_id: str) -> list[InferenceMessage]:
         events = await self._services.ledger.list_events(run_id)
@@ -649,6 +666,7 @@ def build_sqlite_runtime(
                 section_providers, skill_manager
             ),
             redactor=redactor if isinstance(redactor, ContextRedactor) else None,
+            artifact_store=artifact_store,
         ),
     )
     default_listeners: tuple[RuntimeEventListener, ...] = ()
@@ -727,6 +745,7 @@ def build_memory_runtime(
             section_providers=_compose_section_providers(
                 section_providers, skill_manager
             ),
+            artifact_store=artifact_store,
         ),
     )
     return AgentRuntime(services=services, inference_config=inference_config)

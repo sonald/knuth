@@ -53,10 +53,10 @@ def _write_yaml(path: Path, values: dict[str, object]) -> None:
 class _StreamingFakeRuntime:
     """Fake runtime that emits a content stream for session listeners."""
 
-    def start(self, prompt, *, listeners=()):
+    def start(self, prompt, *, listeners=(), images=()):
         return _FakeRunSession(prompt, "run-1", listeners)
 
-    def continue_run(self, run_id, prompt, *, listeners=()):
+    def continue_run(self, run_id, prompt, *, listeners=(), images=()):
         return _FakeRunSession(prompt, run_id, listeners)
 
     def resume(self, run_id, *, listeners=()):
@@ -64,10 +64,10 @@ class _StreamingFakeRuntime:
 
 
 class _FailingFakeRuntime:
-    def start(self, prompt, *, listeners=()):
+    def start(self, prompt, *, listeners=(), images=()):
         return _FailingRunSession()
 
-    def continue_run(self, run_id, prompt, *, listeners=()):
+    def continue_run(self, run_id, prompt, *, listeners=(), images=()):
         return _FailingRunSession()
 
     async def pending_approvals(self, run_id=None):

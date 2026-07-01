@@ -381,8 +381,15 @@ class ContextCompactionMiddleware(MessageMiddleware):
         if len(visible) <= self.max_messages:
             return []
         candidate = visible[: max(0, len(visible) - self.keep_last)]
+        # Tool results and tool calls cannot be lossily summarized: their
+        # structure is load-bearing for the assistant that produced them. User
+        # messages carrying images are likewise uncompressible — the image
+        # lives in the artifact store and only the message references it, so a
+        # text summary would silently drop the image with no trace.
         if any(
-            item.role == InferenceRole.TOOL_RESULT.value or item.tool_calls
+            item.role == InferenceRole.TOOL_RESULT.value
+            or item.tool_calls
+            or (item.role == InferenceRole.USER.value and item.images)
             for item in candidate
         ):
             return []

@@ -22,8 +22,14 @@ from knuth.core.events import (
     parse_stored_runtime_event_json,
     store_runtime_event,
 )
-from knuth.core.runtime_events import RunCancelledDraft
-from knuth.core.messages import InferenceMessage, InferenceRole, ToolCall
+from knuth.core.runtime_events import RunCancelledDraft, UserMessageDraft
+from knuth.core.messages import (
+    ImageRef,
+    InferenceMessage,
+    InferenceRole,
+    ToolCall,
+    UserImageInput,
+)
 from knuth.core.skills import SkillInfo, SkillMetadata, SkillSource
 from knuth.core.types import EventDurability
 
@@ -65,6 +71,85 @@ class CoreModelTests(unittest.TestCase):
         self.assertEqual(payload["role"], "assistant")
         self.assertEqual(payload["tool_calls"][0]["id"], "call-1")
         self.assertIn('"README.md"', payload["tool_calls"][0]["function"]["arguments"])
+
+    def test_user_message_without_images_is_plain_string(self) -> None:
+        message = InferenceMessage(role=InferenceRole.USER, content="hello")
+        self.assertEqual(
+            message.to_litellm_message(),
+            {"role": "user", "content": "hello"},
+        )
+
+    def test_user_message_with_unhydrated_images_omits_image_parts(self) -> None:
+        # Durable form carries artifact_id only (data=None); the model view is
+        # not built until context-build hydrates the base64 payload.
+        message = InferenceMessage(
+            role=InferenceRole.USER,
+            content="look",
+            images=[ImageRef(artifact_id="art_1", media_type="image/png")],
+        )
+        self.assertEqual(
+            message.to_litellm_message(),
+            {"role": "user", "content": "look"},
+        )
+
+    def test_user_message_with_hydrated_images_emits_multimodal_content(self) -> None:
+        message = InferenceMessage(
+            role=InferenceRole.USER,
+            content="look",
+            images=[
+                ImageRef(
+                    artifact_id="art_1",
+                    media_type="image/png",
+                    filename="a.png",
+                    data="QUJD",
+                )
+            ],
+        )
+        payload = message.to_litellm_message()
+        self.assertEqual(payload["role"], "user")
+        self.assertEqual(
+            payload["content"],
+            [
+                {"type": "text", "text": "look"},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": "data:image/png;base64,QUJD"},
+                },
+            ],
+        )
+
+    def test_user_message_with_images_but_no_text_omits_text_part(self) -> None:
+        message = InferenceMessage(
+            role=InferenceRole.USER,
+            content=None,
+            images=[ImageRef(artifact_id="art_1", media_type="image/png", data="QUJD")],
+        )
+        payload = message.to_litellm_message()
+        self.assertEqual(len(payload["content"]), 1)
+        self.assertEqual(payload["content"][0]["type"], "image_url")
+
+    def test_user_message_draft_carries_images_and_round_trips(self) -> None:
+        draft = UserMessageDraft(
+            content="hi",
+            images=[ImageRef(artifact_id="art_1", media_type="image/png")],
+        )
+        # The durable payload must NOT carry base64 data — only the artifact_id.
+        dumped = draft.model_dump()
+        self.assertIsNone(dumped["images"][0]["data"])
+        self.assertEqual(dumped["images"][0]["artifact_id"], "art_1")
+        restored = UserMessageDraft.model_validate(dumped)
+        self.assertEqual(restored.images[0].artifact_id, "art_1")
+        self.assertIsNone(restored.images[0].data)
+
+    def test_user_message_draft_defaults_to_empty_images(self) -> None:
+        # Old events without the images field must parse to an empty list.
+        restored = UserMessageDraft.model_validate({"content": "legacy"})
+        self.assertEqual(restored.images, [])
+
+    def test_user_image_input_holds_raw_bytes(self) -> None:
+        inp = UserImageInput(data=b"\x89PNG", media_type="image/png", filename="a.png")
+        self.assertEqual(inp.data, b"\x89PNG")
+        self.assertEqual(inp.media_type, "image/png")
 
     def test_typed_runtime_event_does_not_keep_extra_fields(self) -> None:
         event = RunCreated(

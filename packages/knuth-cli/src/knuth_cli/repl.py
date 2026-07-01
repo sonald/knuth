@@ -6,11 +6,15 @@ import signal
 import sys
 
 import anyio
+from collections.abc import Iterable
+
+import anyio
 from knuth.core.commands import (
     CommandInvocation,
     parse_slash_invocation,
     render_skill_command_prompt,
 )
+from knuth.core.messages import UserImageInput
 from knuth_runtime import AgentRuntime, LedgerError, RunResult, RuntimeObservationError
 from rich.console import Console
 from rich.text import Text
@@ -316,13 +320,18 @@ async def _command_writes_prompt_history(
     return bool(parts) and await _has_skill(runtime, parts[0], best_effort=True)
 
 
-async def run_single(runtime: AgentRuntime, console: Console, prompt: str) -> int:
+async def run_single(
+    runtime: AgentRuntime,
+    console: Console,
+    prompt: str,
+    images: Iterable[UserImageInput] = (),
+) -> int:
     """Render a single streaming turn (used for ``knuth run <prompt>``)."""
     run_id: str | None = None
     prompt_input = _make_prompt_input(runtime, console)
     try:
         run_id, result = await _run_turn(
-            runtime, console, prompt, None, set(), prompt_input
+            runtime, console, prompt, None, set(), prompt_input, images=images
         )
     except Exception as exc:
         console.print(
@@ -527,12 +536,15 @@ async def _run_turn(
     session_run_id: str | None,
     allowed_tools: set[str],
     prompt_input: PromptInput,
+    images: Iterable[UserImageInput] = (),
 ) -> tuple[str | None, RunResult | None]:
     renderer = EventRenderer(console)
     session_factory = (
-        runtime.start(prompt, listeners=[renderer])
+        runtime.start(prompt, listeners=[renderer], images=images)
         if session_run_id is None
-        else runtime.continue_run(session_run_id, prompt, listeners=[renderer])
+        else runtime.continue_run(
+            session_run_id, prompt, listeners=[renderer], images=images
+        )
     )
     run_id = session_run_id
     result: RunResult | None = None

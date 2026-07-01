@@ -14,7 +14,7 @@ from knuth.core.events import (
     InferenceToolCallDelta,
     InferenceToolCallStarted,
 )
-from knuth.core.messages import InferenceMessage, InferenceRole, ToolCall
+from knuth.core.messages import ImageRef, InferenceMessage, InferenceRole, ToolCall
 from knuth_llmd import (
     InferenceConfig,
     LiteLLMInferenceClient,
@@ -496,6 +496,99 @@ class LiteLLMInferenceClientTests(unittest.TestCase):
                     "call_id": "call-1",
                     "output": "README.md",
                 },
+            ],
+        )
+
+    def test_completion_path_emits_multimodal_content_for_user_images(self) -> None:
+        completion = CapturingStreamCompletion(
+            [{"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}]
+        )
+        client = LiteLLMInferenceClient(
+            model="test-model",
+            base_url="https://example.test/v1",
+            api_key="test-key",
+            completion_fn=completion,
+        )
+        message = InferenceMessage(
+            role=InferenceRole.USER,
+            content="describe",
+            images=[
+                ImageRef(
+                    artifact_id="art_1",
+                    media_type="image/png",
+                    data="QUJD",
+                )
+            ],
+        )
+
+        async def collect():
+            return [
+                event
+                async for event in client.stream(
+                    messages=[message],
+                    tools=[],
+                    config=InferenceConfig(run_id="run-1"),
+                )
+            ]
+
+        anyio.run(collect)
+        sent = (completion.kwargs or {})["messages"][0]
+        self.assertEqual(sent["role"], "user")
+        self.assertEqual(
+            sent["content"],
+            [
+                {"type": "text", "text": "describe"},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": "data:image/png;base64,QUJD"},
+                },
+            ],
+        )
+
+    def test_responses_path_emits_input_image_parts_for_user_images(self) -> None:
+        responses = CapturingResponsesCompletion(
+            [{"type": "response.output_text.delta", "delta": "done"}]
+        )
+        client = LiteLLMInferenceClient(
+            model="chatgpt/gpt-5.4-mini",
+            responses_fn=responses,
+        )
+        message = InferenceMessage(
+            role=InferenceRole.USER,
+            content="describe",
+            images=[
+                ImageRef(
+                    artifact_id="art_1",
+                    media_type="image/png",
+                    data="QUJD",
+                )
+            ],
+        )
+
+        async def collect():
+            return [
+                event
+                async for event in client.stream(
+                    messages=[message],
+                    tools=[],
+                    config=InferenceConfig(),
+                )
+            ]
+
+        anyio.run(collect)
+        self.assertEqual(
+            (responses.kwargs or {})["input"],
+            [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": "describe"},
+                        {
+                            "type": "input_image",
+                            "image_url": "data:image/png;base64,QUJD",
+                        },
+                    ],
+                }
             ],
         )
 

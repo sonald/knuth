@@ -11,7 +11,7 @@ from knuth.core.invocations import (
     ToolEffect,
     ToolRisk,
 )
-from knuth.core.messages import InferenceMessage, ToolCall
+from knuth.core.messages import ImageRef, InferenceMessage, ToolCall
 from knuth.core.types import ErrorInfo, EventDurability, KnuthModel, RunStatus
 
 
@@ -92,6 +92,7 @@ class RunCreatedDraft(RuntimeEventDraftBase):
 class UserMessageDraft(RuntimeEventDraftBase):
     type: Literal["user.message"] = "user.message"
     content: str
+    images: list[ImageRef] = Field(default_factory=list)
 
 
 class RunResumedDraft(RuntimeEventDraftBase):

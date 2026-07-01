@@ -125,21 +125,46 @@ def custom(name: str, value: Any) -> AGUIEvent:
     return CustomEvent(name=name, value=value)
 
 
-def messages_snapshot(messages: Sequence[InferenceMessage]) -> AGUIEvent:
+def messages_snapshot(
+    messages: Sequence[InferenceMessage], thread_id: str | None = None
+) -> AGUIEvent:
     return MessagesSnapshotEvent(
         messages=[
-            _to_agui_message(message, index)
+            _to_agui_message(message, index, thread_id)
             for index, message in enumerate(messages, start=1)
         ]
     )
 
 
-def _to_agui_message(message: InferenceMessage, index: int):
+def _to_agui_message(
+    message: InferenceMessage, index: int, thread_id: str | None = None
+):
     message_id = f"msg_history_{index}"
     content = message.content or ""
     if message.role == InferenceRole.SYSTEM:
         return SystemMessage(id=message_id, content=content, name=message.name)
     if message.role == InferenceRole.USER:
+        # Emit multimodal content when the user message carries images. The
+        # durable message stores only artifact_id, so each image is referenced
+        # by a relative URL the frontend resolves against its base url — a long
+        # thread never bloats the history JSON with inline base64, and the
+        # browser loads each image on demand.
+        if message.images and thread_id is not None:
+            parts: list[dict[str, Any]] = []
+            if message.content:
+                parts.append({"type": "text", "text": message.content})
+            for image in message.images:
+                parts.append(
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "url",
+                            "value": f"threads/{thread_id}/artifacts/{image.artifact_id}",
+                            "mimeType": image.media_type,
+                        },
+                    }
+                )
+            return UserMessage(id=message_id, content=parts, name=message.name)
         return UserMessage(id=message_id, content=content, name=message.name)
     if message.role == InferenceRole.TOOL_RESULT:
         return ToolMessage(

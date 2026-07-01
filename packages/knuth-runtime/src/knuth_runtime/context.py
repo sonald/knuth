@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import logging
 from abc import ABC, abstractmethod
@@ -77,6 +78,10 @@ class TapeMessage(KnuthModel):
     @property
     def tool_calls(self) -> list[Any]:
         return list(self.message.tool_calls)
+
+    @property
+    def images(self) -> list[Any]:
+        return list(self.message.images)
 
     @property
     def tool_call_id(self) -> str | None:
@@ -186,11 +191,13 @@ class ContextBuilder:
         tool_broker: ToolBroker,
         section_providers: list[SystemSectionProvider] | None = None,
         redactor: ContextRedactor | None = None,
+        artifact_store: Any | None = None,
     ) -> None:
         self.ledger = ledger
         self.tool_broker = tool_broker
         self.section_providers = list(section_providers or [])
         self.redactor = redactor
+        self.artifact_store = artifact_store
 
     async def build(
         self,
@@ -201,8 +208,64 @@ class ContextBuilder:
         view = await self._assemble(ctx)
         if self.redactor is not None:
             view = await self.redactor.redact(ctx, view)
+        # Hydrate image base64 *after* redaction: the redactor scans strings,
+        # and a multi-MB base64 payload would be both slow and prone to
+        # false-positive secret matches. The durable events carry only
+        # artifact_id, so redaction never sees image bytes.
+        if self.artifact_store is not None:
+            view = await self._hydrate_images(ctx, view)
         view = await self._tool_filter(ctx, view)
         return self._freeze(view, model_config_fingerprint)
+
+    async def _hydrate_images(
+        self, ctx: RunContext, view: ContextView
+    ) -> ContextView:
+        """Resolve ``ImageRef.artifact_id`` -> base64 ``data`` for the model view.
+
+        Only user-role messages carry images today. Messages with no images or
+        already-hydrated images pass through untouched. A missing artifact is
+        not fatal: the image is dropped and a diagnostic logged, so one bad
+        upload cannot wedge a run.
+        """
+        changed = False
+        messages: list[InferenceMessage] = []
+        for message in view.messages:
+            if message.role != InferenceRole.USER or not message.images:
+                messages.append(message)
+                continue
+            if all(image.data for image in message.images):
+                messages.append(message)
+                continue
+            hydrated: list[Any] = []
+            for image in message.images:
+                if image.data:
+                    hydrated.append(image)
+                    continue
+                try:
+                    data_bytes = await self.artifact_store.read_bytes(
+                        ctx.run_id, image.artifact_id
+                    )
+                except (KeyError, FileNotFoundError) as exc:
+                    _LOG.warning(
+                        "user image artifact missing; dropping from context",
+                        extra={
+                            "run_id": ctx.run_id,
+                            "artifact_id": image.artifact_id,
+                            "error": str(exc),
+                        },
+                    )
+                    changed = True
+                    continue
+                hydrated.append(
+                    image.model_copy(
+                        update={"data": base64.b64encode(data_bytes).decode("ascii")}
+                    )
+                )
+                changed = True
+            messages.append(message.model_copy(update={"images": hydrated}))
+        if not changed:
+            return view
+        return view.model_copy(update={"messages": messages})
 
     async def _assemble(
         self,
@@ -402,7 +465,9 @@ async def fold_message_tape(
                 TapeMessage(
                     id=ledger_message_id(event.seq),
                     message=InferenceMessage(
-                        role=InferenceRole.USER, content=event.content
+                        role=InferenceRole.USER,
+                        content=event.content,
+                        images=list(event.images),
                     ),
                     origin=TapeItemSource.LEDGER,
                 )

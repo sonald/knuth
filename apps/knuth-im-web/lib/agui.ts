@@ -75,6 +75,19 @@ export type WireMessage = {
   }>;
 };
 
+// AG-UI multimodal content parts. Matches the ag-ui-protocol InputContent
+// union: a user message's ``content`` is either a plain string or a list of
+// these parts. Images use a ``data`` source (inline base64) for input and a
+// ``url`` source for history replay (lazy-loaded by the browser).
+export type TextInputPart = { type: "text"; text: string };
+export type ImageInputPart = {
+  type: "image";
+  source:
+    | { type: "data"; value: string; mimeType: string }
+    | { type: "url"; value: string; mimeType?: string };
+};
+export type InputPart = TextInputPart | ImageInputPart;
+
 export type ClientToolSpec = {
   name: string;
   description: string;

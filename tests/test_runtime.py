@@ -23,11 +23,13 @@ from knuth.core.invocations import (
     args_hash_for,
 )
 from knuth.core.messages import (
+    ImageRef,
     InferenceMessage,
     InferenceRole,
     SystemSection,
     SystemSectionSource,
     ToolCall as CoreToolCall,
+    UserImageInput,
 )
 from knuth.core.runtime_events import (
     ApprovalRequestedDraft,
@@ -1124,6 +1126,114 @@ def _build_runtime(client, section_providers=None, message_middlewares=None):
 
 
 class EventDrivenRuntimeTests(unittest.TestCase):
+    def test_user_image_is_stored_as_artifact_and_hydrated_for_model(self) -> None:
+        async def scenario():
+            client = CapturingScriptedClient(
+                [InferenceMessage(role=InferenceRole.ASSISTANT, content="done")]
+            )
+            runtime = _build_runtime(client)
+            result = await runtime.run_once(
+                "describe this image",
+                images=[
+                    UserImageInput(
+                        data=b"\x89PNG fake bytes",
+                        media_type="image/png",
+                        filename="a.png",
+                    )
+                ],
+            )
+            events = await runtime.events(result.run_id)
+            return client.captured_messages, events
+
+        captured, events = anyio.run(scenario)
+
+        # The model-facing view hydrates the base64 payload into a multimodal
+        # image_url content part.
+        user_msgs = [
+            m
+            for turn in captured
+            for m in turn
+            if m.role == InferenceRole.USER and m.images
+        ]
+        self.assertTrue(user_msgs, "no user message with images reached the model")
+        payload = user_msgs[0].to_litellm_message()
+        self.assertEqual(payload["content"][0], {"type": "text", "text": "describe this image"})
+        self.assertEqual(payload["content"][1]["type"], "image_url")
+        self.assertIn("data:image/png;base64,", payload["content"][1]["image_url"]["url"])
+
+        # The durable user.message event must NOT carry base64 — only artifact_id.
+        user_events = [e for e in events if e.type == "user.message"]
+        self.assertEqual(len(user_events), 1)
+        images = user_events[0].images
+        self.assertEqual(len(images), 1)
+        self.assertIsNotNone(images[0].artifact_id)
+        self.assertIsNone(images[0].data)
+
+    def test_user_message_without_images_round_trips_unchanged(self) -> None:
+        # Regression guard: the new images field defaults cleanly and a plain
+        # text run still produces a string content message to the provider.
+        async def scenario():
+            client = CapturingScriptedClient(
+                [InferenceMessage(role=InferenceRole.ASSISTANT, content="ok")]
+            )
+            runtime = _build_runtime(client)
+            result = await runtime.run_once("plain text run")
+            return client.captured_messages, result
+
+        captured, result = anyio.run(scenario)
+        self.assertEqual(result.status, RunStatus.SUCCEEDED)
+        user_msgs = [
+            m
+            for turn in captured
+            for m in turn
+            if m.role == InferenceRole.USER
+            and m.content == "plain text run"
+            and not m.images
+        ]
+        self.assertTrue(user_msgs)
+        self.assertEqual(user_msgs[0].to_litellm_message()["content"], "plain text run")
+
+    def test_hydrate_drops_image_when_artifact_missing(self) -> None:
+        # If the artifact store cannot resolve an image (lost file, GC'd, bad
+        # artifact_id), the builder must drop just that image and still produce
+        # a valid view — one bad upload cannot wedge the whole run.
+        from knuth_runtime.context import ContextView, RunContext
+
+        class _MissingArtifactStore:
+            async def read_bytes(self, run_id: str, artifact_id: str) -> bytes:
+                raise KeyError(artifact_id)
+
+        builder = ContextBuilder(
+            ledger=MemoryRunLedger(),
+            tool_broker=ToolBroker(create_default_registry(), PolicyEngine()),
+            artifact_store=_MissingArtifactStore(),
+        )
+        ctx = RunContext(run_id="run-missing")
+        view = ContextView(
+            run_id="run-missing",
+            messages=[
+                InferenceMessage(
+                    role=InferenceRole.USER,
+                    content="look",
+                    images=[
+                        ImageRef(artifact_id="gone", media_type="image/png"),
+                    ],
+                ),
+            ],
+            tools=[],
+        )
+
+        async def scenario():
+            return await builder._hydrate_images(ctx, view)
+
+        result = anyio.run(scenario)
+        user_msg = result.messages[0]
+        # The text survives; the unresolvable image is dropped, not raised.
+        self.assertEqual(user_msg.content, "look")
+        self.assertEqual(user_msg.images, [])
+
+
+
     def test_runtime_cancel_records_cancelled_status(self) -> None:
         async def scenario():
             ledger = MemoryRunLedger()
@@ -2321,6 +2431,66 @@ class EventDrivenRuntimeTests(unittest.TestCase):
         self.assertIn(
             "Earlier context summary:\nfirst question\nfirst answer",
             [message.content for message in second_client.captured_messages[0]],
+        )
+
+    def test_compaction_preserves_user_messages_carrying_images(self) -> None:
+        # A user message with an image must never be folded into the lossy text
+        # summary — the image lives in the artifact store and only the message
+        # references it, so summarizing would drop it silently.
+        client = CapturingScriptedClient(
+            [
+                InferenceMessage(role=InferenceRole.ASSISTANT, content="first answer"),
+                InferenceMessage(role=InferenceRole.ASSISTANT, content="second answer"),
+            ]
+        )
+        runtime = _build_runtime(
+            client,
+            message_middlewares=[
+                ContextCompactionMiddleware(max_messages=1, keep_last=1)
+            ],
+        )
+
+        # Turn 1 carries an image; keep_last=1 means the image message is the
+        # "candidate" for compaction on turn 2.
+        async def run_turn1():
+            return await runtime.run_once(
+                "first question",
+                images=[
+                    UserImageInput(
+                        data=b"\x89PNG fake", media_type="image/png", filename="a.png"
+                    )
+                ],
+            )
+
+        first = anyio.run(run_turn1)
+
+        async def continue_once():
+            async with runtime.continue_run(first.run_id, "second question") as session:
+                return await session.result()
+
+        anyio.run(continue_once)
+        events = anyio.run(runtime.events, first.run_id)
+
+        # No compaction rewrite was produced — the image message blocked it.
+        compaction = [
+            event
+            for event in events
+            if event.type == "message.rewrite_anchor"
+            and event.middleware == "context_compaction"
+        ]
+        self.assertEqual(compaction, [])
+
+        # The image-bearing user message still reaches the model on turn 2,
+        # fully hydrated (not summarized).
+        turn2 = client.captured_messages[1]
+        image_users = [
+            m for m in turn2 if m.role == InferenceRole.USER and m.images
+        ]
+        self.assertTrue(image_users, "image user message was dropped by compaction")
+        payload = image_users[0].to_litellm_message()
+        self.assertTrue(
+            any(part.get("type") == "image_url" for part in payload["content"]),
+            "image part missing after compaction window",
         )
 
 

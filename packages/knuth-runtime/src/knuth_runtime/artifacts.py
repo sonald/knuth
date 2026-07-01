@@ -88,6 +88,59 @@ class FilesystemArtifactStore(ArtifactSinkProvider):
             bytes=len(payload),
         )
 
+    async def put_bytes(
+        self,
+        run_id: str,
+        data: bytes,
+        *,
+        kind: str,
+        ext: str,
+        media_type: str,
+    ) -> StoredArtifact:
+        """Store raw binary bytes (e.g. an uploaded image) without text redaction.
+
+        Unlike :meth:`put`, the payload is not text and must not pass through
+        the secret regex redactor. ``ext`` is required — callers derive it from
+        the media type — and the manifest records ``media_type`` for hydrate.
+        """
+        safe_ext = _safe_ext(ext)
+        _safe_component(run_id, "run_id")
+        digest = hashlib.sha256(data).hexdigest()
+        artifact_id = f"art_{uuid4().hex}"
+        rel_path = f"{artifact_id}{safe_ext}"
+        created_at = datetime.now(UTC).isoformat()
+
+        async with self._lock:
+            run_dir = self._run_dir(run_id)
+            path = run_dir / rel_path
+            await anyio.to_thread.run_sync(_atomic_write_bytes, path, data)
+            manifest = await anyio.to_thread.run_sync(self._load_manifest_sync, run_id)
+            manifest["artifacts"][artifact_id] = {
+                "rel_path": rel_path,
+                "ext": safe_ext,
+                "kind": kind,
+                "sha256": digest,
+                "bytes": len(data),
+                "state": "committed",
+                "created_at": created_at,
+                "tool_call_id": None,
+                "media_type": media_type,
+            }
+            await anyio.to_thread.run_sync(
+                self._write_manifest_sync, run_id, manifest
+            )
+        return StoredArtifact(
+            id=artifact_id,
+            path=str(path),
+            kind=kind,
+            sha256=digest,
+            bytes=len(data),
+        )
+
+    async def read_bytes(self, run_id: str, artifact_id: str) -> bytes:
+        path = self.path_for(run_id, artifact_id)
+        return await anyio.Path(path).read_bytes()
+
     async def mark_committed(self, run_id: str, artifact_ids: list[str]) -> None:
         if not artifact_ids:
             return
@@ -123,6 +176,30 @@ class FilesystemArtifactStore(ArtifactSinkProvider):
     async def read_text(self, run_id: str, artifact_id: str) -> str:
         path = self.path_for(run_id, artifact_id)
         return await anyio.Path(path).read_text(encoding="utf-8")
+
+    async def read_bytes_with_meta(
+        self, run_id: str, artifact_id: str
+    ) -> tuple[bytes, str | None]:
+        """Return ``(raw_bytes, media_type)`` for an artifact.
+
+        ``media_type`` is the value stored by :meth:`put_bytes` (image
+        artifacts); it is ``None`` for text artifacts created via
+        :meth:`put`, which never record one. The image download endpoint only
+        serves ``put_bytes`` artifacts, so a served image always carries a
+        concrete media type.
+        """
+        _safe_component(run_id, "run_id")
+        _safe_component(artifact_id, "artifact_id")
+        manifest = await anyio.to_thread.run_sync(self._load_manifest_sync, run_id)
+        entry = manifest["artifacts"].get(artifact_id)
+        if entry is None:
+            raise KeyError(artifact_id)
+        path = self._resolve_entry_path(run_id, entry)
+        if not path.exists():
+            raise FileNotFoundError(path)
+        data = await anyio.Path(path).read_bytes()
+        media_type = entry.get("media_type")
+        return data, media_type if isinstance(media_type, str) else None
 
     async def gc(self) -> None:
         cutoff = datetime.now(UTC) - self.ttl

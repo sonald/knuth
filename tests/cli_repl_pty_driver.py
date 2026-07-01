@@ -26,7 +26,7 @@ class FakeRuntime:
     def __init__(self) -> None:
         self._approvals: list[FakeApproval] = []
 
-    def start(self, prompt: str, *, listeners=()):
+    def start(self, prompt: str, *, listeners=(), images=()):
         if prompt == "interrupt":
             return FakeRunSession(
                 answer="",

@@ -15,6 +15,7 @@ import {
   FolderSearch,
   KeyRound,
   Loader2,
+  Paperclip,
   Play,
   Plus,
   RefreshCw,
@@ -81,12 +82,26 @@ type TimelineStatus =
   | "denied"
   | "info";
 
+// An image staged in the composer, not yet sent. ``url`` is an object URL for
+// instant local preview; ``base64`` is what goes on the wire to the backend.
+type PendingImage = {
+  id: string;
+  url: string;
+  base64: string;
+  mimeType: string;
+  name: string;
+};
+
+const ACCEPTED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const MAX_IMAGE_BYTES_CLIENT = 10 * 1024 * 1024;
+
 type TimelineItem = {
   id: string;
   kind: TimelineKind;
   title: string;
   label: string;
   body?: string;
+  images?: { url: string; alt?: string }[];
   timestamp?: string;
   status: TimelineStatus;
   toolCallId?: string;
@@ -199,6 +214,60 @@ function renderContent(value: unknown): string {
   return String(value);
 }
 
+// Split a message's ``content`` into text + images for rendering. Image parts
+// from input use a ``data`` source (inline base64 -> a data: URL); history
+// replay uses a ``url`` source (a relative path the frontend resolves against
+// its base url). Unknown parts fall back to their JSON so nothing is silently
+// dropped during debugging.
+type ExtractedParts = { text: string; images: { url: string; alt?: string }[] };
+
+function resolveImageUrl(source: unknown, baseUrl: string): string | null {
+  if (typeof source !== "object" || source === null) return null;
+  const src = source as { type?: string; value?: unknown; mimeType?: string };
+  if (src.type === "data" && typeof src.value === "string") {
+    const mime = src.mimeType ?? "image/png";
+    return `data:${mime};base64,${src.value}`;
+  }
+  if (src.type === "url" && typeof src.value === "string") {
+    // History serves a relative path like "threads/<id>/artifacts/<aid>".
+    return src.value.startsWith("http") || src.value.startsWith("data:")
+      ? src.value
+      : `${baseUrl.replace(/\/$/, "")}/${src.value}`;
+  }
+  return null;
+}
+
+function extractParts(value: unknown, baseUrl: string): ExtractedParts {
+  if (typeof value === "string") {
+    return { text: value, images: [] };
+  }
+  if (value == null) {
+    return { text: "", images: [] };
+  }
+  if (!Array.isArray(value)) {
+    return { text: renderContent(value), images: [] };
+  }
+  const textPieces: string[] = [];
+  const images: { url: string; alt?: string }[] = [];
+  for (const part of value) {
+    if (typeof part === "string") {
+      textPieces.push(part);
+      continue;
+    }
+    if (typeof part !== "object" || part === null) continue;
+    const p = part as { type?: string; text?: unknown; source?: unknown };
+    if (p.type === "text" && typeof p.text === "string") {
+      textPieces.push(p.text);
+    } else if (p.type === "image") {
+      const url = resolveImageUrl(p.source, baseUrl);
+      if (url) images.push({ url, alt: "attached image" });
+    } else {
+      textPieces.push(renderContent(part));
+    }
+  }
+  return { text: textPieces.join("\n").trim(), images };
+}
+
 function formatJsonish(value: unknown): string {
   const rendered = renderContent(value);
   const trimmed = rendered.trim();
@@ -303,16 +372,28 @@ function MarkdownView({ text }: { text: string }) {
   );
 }
 
-function historyToTimeline(messages: WireMessage[]): TimelineItem[] {
+function historyToTimeline(
+  messages: WireMessage[],
+  baseUrl: string = "",
+): TimelineItem[] {
   const items: TimelineItem[] = [];
   const toolIndexById = new Map<string, number>();
 
   messages.forEach((message, index) => {
     const id = message.id ?? `history_${index}`;
-    const content = renderContent(message.content).trim();
+    const parts = extractParts(message.content, baseUrl);
+    const content = parts.text;
 
     if (message.role === "user") {
-      items.push({ id, kind: "user", title: "You", label: "Input", body: content, status: "done" });
+      items.push({
+        id,
+        kind: "user",
+        title: "You",
+        label: "Input",
+        body: content,
+        images: parts.images.length ? parts.images : undefined,
+        status: "done",
+      });
       return;
     }
 
@@ -506,6 +587,7 @@ export function KnuthIMApp() {
   const [approvals, setApprovals] = useState<ApprovalView[]>([]);
   const [clientToolQueue, setClientToolQueue] = useState<ClientToolRequest[]>([]);
   const [draft, setDraft] = useState("");
+  const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string>();
   const [connected, setConnected] = useState(false);
@@ -528,6 +610,7 @@ export function KnuthIMApp() {
   const processingApprovalRef = useRef(false);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const atBottomRef = useRef(true);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const activeThread = useMemo(
     () => threads.find((thread) => thread.threadId === activeThreadId),
@@ -910,7 +993,7 @@ export function KnuthIMApp() {
           const messages = Array.isArray(event.messages)
             ? (event.messages as WireMessage[])
             : [];
-          setTimelineItems(historyToTimeline(messages));
+          setTimelineItems(historyToTimeline(messages, agentConnection.baseUrl));
           break;
         }
         case "THINKING_START":
@@ -1291,8 +1374,65 @@ export function KnuthIMApp() {
     void executeAndResume();
   }, [agentConnection, clientToolQueue, runStream, running]);
 
+  const addImageFiles = useCallback(
+    (files: FileList | File[]) => {
+      const incoming = Array.from(files).filter((file) =>
+        ACCEPTED_IMAGE_TYPES.includes(file.type),
+      );
+      for (const file of Array.from(files)) {
+        if (!ACCEPTED_IMAGE_TYPES.includes(file.type)) {
+          setError(`Unsupported image type: ${file.type || file.name}`);
+        } else if (file.size > MAX_IMAGE_BYTES_CLIENT) {
+          setError(`Image too large (>10MB): ${file.name}`);
+        }
+      }
+      if (incoming.length === 0) return;
+      void Promise.all(
+        incoming.map(
+          (file) =>
+            new Promise<PendingImage>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => {
+                const result = reader.result;
+                if (typeof result !== "string") {
+                  reject(new Error("could not read image"));
+                  return;
+                }
+                // result is "data:<mime>;base64,<...>"; strip the prefix.
+                const comma = result.indexOf(",");
+                const base64 = comma >= 0 ? result.slice(comma + 1) : result;
+                resolve({
+                  id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+                  url: URL.createObjectURL(file),
+                  base64,
+                  mimeType: file.type,
+                  name: file.name,
+                });
+              };
+              reader.onerror = () => reject(reader.error ?? new Error("read failed"));
+              reader.readAsDataURL(file);
+            }),
+        ),
+      )
+        .then((images) => {
+          setPendingImages((current) => [...current, ...images]);
+          setError(undefined);
+        })
+        .catch((err) => setError(String(err)));
+    },
+    [],
+  );
+
+  const removePendingImage = useCallback((id: string) => {
+    setPendingImages((current) => {
+      const removed = current.find((image) => image.id === id);
+      if (removed) URL.revokeObjectURL(removed.url);
+      return current.filter((image) => image.id !== id);
+    });
+  }, []);
+
   const sendMessage = useCallback(
-    async (content: string) => {
+    async (content: string, images: PendingImage[] = []) => {
       const trimmed = content.trim();
       if (backendNeedsSettings) {
         setShowSettings(true);
@@ -1307,28 +1447,49 @@ export function KnuthIMApp() {
         setError(desktopConnection?.error ?? "Backend failed");
         return;
       }
-      if (!trimmed || running) {
+      if ((!trimmed && images.length === 0) || running) {
         return;
       }
       setDraft("");
+      setPendingImages([]);
       setApprovals([]);
       setClientToolQueue([]);
       thinkingIdRef.current = null;
       atBottomRef.current = true;
+      const userContent: unknown =
+        images.length > 0
+          ? [
+              ...(trimmed ? [{ type: "text", text: trimmed } as const] : []),
+              ...images.map((image) => ({
+                type: "image" as const,
+                source: {
+                  type: "data" as const,
+                  value: image.base64,
+                  mimeType: image.mimeType,
+                },
+              })),
+            ]
+          : trimmed;
       const userItem: TimelineItem = {
         id: `local_${Date.now()}`,
         kind: "user",
         title: "You",
         label: "Input",
         body: trimmed,
+        images: images.length
+          ? images.map((image) => ({ url: image.url, alt: image.name }))
+          : undefined,
         timestamp: nowTime(),
         status: "done",
       };
       setTimelineItems((current) => [...current, userItem]);
       await runStream({
         threadId: activeThreadId,
-        messages: [{ role: "user", content: trimmed }],
+        messages: [{ role: "user", content: userContent }],
       });
+      // Local preview URLs are no longer needed once sent; history replay
+      // re-fetches via the artifact URL.
+      images.forEach((image) => URL.revokeObjectURL(image.url));
     },
     [
       activeThreadId,
@@ -1343,7 +1504,8 @@ export function KnuthIMApp() {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void sendMessage(draft);
+    const images = pendingImages;
+    void sendMessage(draft, images);
   };
 
   const selectThread = async (threadId: string) => {
@@ -1363,7 +1525,12 @@ export function KnuthIMApp() {
       ]);
       const approvalViews = pendingApprovals.map(approvalToView);
       setApprovals(approvalViews);
-      setTimelineItems(appendApprovalItems(historyToTimeline(history), approvalViews));
+      setTimelineItems(
+        appendApprovalItems(
+          historyToTimeline(history, agentConnection.baseUrl),
+          approvalViews,
+        ),
+      );
     } catch (err) {
       setError(String(err));
     }
@@ -1875,7 +2042,46 @@ export function KnuthIMApp() {
         </div>
 
         <form className="composer" onSubmit={submit}>
+          {pendingImages.length > 0 ? (
+            <div className="composerPreviews">
+              {pendingImages.map((image) => (
+                <div className="composerPreview" key={image.id}>
+                  <img src={image.url} alt={image.name} />
+                  <button
+                    type="button"
+                    className="composerPreviewRemove"
+                    title="Remove image"
+                    onClick={() => removePendingImage(image.id)}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
           <div className="composerInner">
+            <input
+              ref={(input) => {
+                fileInputRef.current = input;
+              }}
+              type="file"
+              accept={ACCEPTED_IMAGE_TYPES.join(",")}
+              multiple
+              hidden
+              onChange={(event) => {
+                if (event.target.files) addImageFiles(event.target.files);
+                event.target.value = "";
+              }}
+            />
+            <button
+              className="iconBtn"
+              type="button"
+              title="Attach image"
+              disabled={backendUnavailable || running}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Paperclip size={16} />
+            </button>
             <textarea
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
@@ -1888,6 +2094,29 @@ export function KnuthIMApp() {
               }
               rows={1}
               disabled={backendUnavailable}
+              onPaste={(event) => {
+                const files = event.clipboardData?.files;
+                if (files && files.length > 0) {
+                  const images = Array.from(files).filter((file) =>
+                    ACCEPTED_IMAGE_TYPES.includes(file.type),
+                  );
+                  if (images.length > 0) {
+                    event.preventDefault();
+                    addImageFiles(images);
+                  }
+                }
+              }}
+              onDragOver={(event) => {
+                if (event.dataTransfer.types.includes("Files")) {
+                  event.preventDefault();
+                }
+              }}
+              onDrop={(event) => {
+                if (event.dataTransfer.files.length > 0) {
+                  event.preventDefault();
+                  addImageFiles(event.dataTransfer.files);
+                }
+              }}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey) {
                   event.preventDefault();
@@ -1909,14 +2138,18 @@ export function KnuthIMApp() {
                 className="send"
                 type="submit"
                 title="Send"
-                disabled={!draft.trim() || backendUnavailable}
+                disabled={
+                  (!draft.trim() && pendingImages.length === 0) ||
+                  backendUnavailable
+                }
               >
                 <ArrowUp size={18} />
               </button>
             )}
           </div>
           <div className="composerHint">
-            Enter to send · Shift + Enter for a new line
+            Enter to send · Shift + Enter for a new line · paste / drop / 📎 to
+            attach images
           </div>
         </form>
       </section>
@@ -1949,7 +2182,21 @@ function TranscriptItem({
             </span>
             You
           </div>
-          <div className="bubble">{item.body}</div>
+          <div className="bubble">
+            {item.body ? <div>{item.body}</div> : null}
+            {item.images && item.images.length > 0 ? (
+              <div className="bubbleImages">
+                {item.images.map((image, index) => (
+                  <img
+                    key={`${image.url}-${index}`}
+                    src={image.url}
+                    alt={image.alt ?? "attached image"}
+                    className="bubbleImage"
+                  />
+                ))}
+              </div>
+            ) : null}
+          </div>
         </div>
       );
 

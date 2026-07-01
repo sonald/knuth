@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import re
 import secrets
@@ -14,9 +16,11 @@ import anyio
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.responses import Response
 from fastapi.responses import StreamingResponse
 from knuth.core.commands import DEFAULT_BUILTIN_COMMAND_SPECS, build_command_catalog
 from knuth.core.invocations import ToolInvocationStatus
+from knuth.core.messages import IMAGE_EXT_BY_MEDIA_TYPE, UserImageInput
 from knuth.core.types import RunStatus
 from knuth_runtime import AgentRuntime, LedgerError
 from knuth_runtime.session import RunSession
@@ -42,6 +46,16 @@ _RESUMABLE_STATUSES = {
     RunStatus.WAITING_TOOL_RESULT,
     RunStatus.PAUSED,
 }
+
+# Multimodal input guardrails (application layer — runtime does not know about
+# HTTP boundaries). A single image upload is bounded so a malicious or runaway
+# client cannot pin memory; the per-message count keeps one request sane.
+_MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MiB per image
+_MAX_IMAGES_PER_MESSAGE = 10
+# Starlette rejects bodies above this before JSON parsing. Comfortably above
+# ``_MAX_IMAGES_PER_MESSAGE * _MAX_IMAGE_BYTES`` after base64 inflation
+# (~1.33x) so a valid maxed-out request never trips the gate.
+_MAX_REQUEST_BYTES = 150 * 1024 * 1024
 
 
 def _event_payload(event: AGUIEvent) -> dict[str, Any]:
@@ -96,6 +110,57 @@ def _latest_user_prompt(messages: list[Any]) -> str | None:
     return None
 
 
+def _extract_user_images(messages: list[Any]) -> list[UserImageInput]:
+    """Pull image parts off the latest user message's multimodal content.
+
+    Only the AG-UI ``data`` source is accepted — the server never fetches an
+    arbitrary ``url`` source on the client's behalf (no outbound dependency,
+    no SSRF surface). ``url``-source image parts are ignored, not an error:
+    a client that wants URL images fetches and inlines them as ``data`` itself.
+    Decoded bytes are size-checked here so a too-large image is rejected before
+    it reaches the runtime or the artifact store.
+    """
+    for message in reversed(messages):
+        if not isinstance(message, dict) or message.get("role") != "user":
+            continue
+        content = message.get("content")
+        if not isinstance(content, list):
+            return []
+        images: list[UserImageInput] = []
+        for part in content:
+            if not isinstance(part, dict) or part.get("type") != "image":
+                continue
+            source = part.get("source")
+            if not isinstance(source, dict) or source.get("type") != "data":
+                continue
+            value = source.get("value")
+            media_type = source.get("mimeType")
+            if not isinstance(value, str) or media_type not in IMAGE_EXT_BY_MEDIA_TYPE:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"unsupported image part: mimeType={media_type!r}",
+                )
+            try:
+                data = base64.b64decode(value, validate=True)
+            except (binascii.Error, ValueError) as exc:
+                raise HTTPException(
+                    status_code=400, detail="image part has invalid base64 data"
+                ) from exc
+            if len(data) > _MAX_IMAGE_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail=(
+                        f"image exceeds {_MAX_IMAGE_BYTES} bytes "
+                        f"(got {len(data)})"
+                    ),
+                )
+            images.append(UserImageInput(data=data, media_type=media_type))
+            if len(images) >= _MAX_IMAGES_PER_MESSAGE:
+                break
+        return images
+    return []
+
+
 async def _existing_status(
     runtime: AgentRuntime, run_id: str
 ) -> RunStatus | None:
@@ -110,6 +175,7 @@ async def _session_factory(
     *,
     thread_id: str,
     prompt: str | None,
+    images: list[UserImageInput] | None = None,
 ) -> Callable[[Any], RunSession]:
     status = await _existing_status(runtime, thread_id)
     if status is None:
@@ -121,6 +187,7 @@ async def _session_factory(
                 prompt,
                 run_id=thread_id,
                 listeners=[listener],
+                images=images or (),
             )
 
         return start
@@ -137,6 +204,7 @@ async def _session_factory(
                 thread_id,
                 prompt,
                 listeners=[listener],
+                images=images or (),
             )
 
         return continue_run
@@ -309,6 +377,15 @@ def create_app(
 
     @app.post("/agent")
     async def agent(request: Request) -> StreamingResponse:
+        # Bound the request before JSON-parsing an arbitrarily large body. A
+        # too-large request is rejected with 413 rather than reading it all
+        # into memory; the limit comfortably admits a maxed-out multimodal
+        # request (10 images × 10 MiB × ~1.33 base64 inflation).
+        content_length = request.headers.get("content-length")
+        if content_length and content_length.isdigit() and int(content_length) > _MAX_REQUEST_BYTES:
+            raise HTTPException(
+                status_code=413, detail="request body too large"
+            )
         body = await request.json()
         if not isinstance(body, dict):
             raise HTTPException(status_code=400, detail="request body must be an object")
@@ -317,6 +394,7 @@ def create_app(
         if not isinstance(messages, list):
             raise HTTPException(status_code=400, detail="messages must be a list")
         prompt = _latest_user_prompt(messages)
+        images = _extract_user_images(messages)  # may raise 400/413
         tools = body.get("tools") or []
         if tools:
             if client_tool_provider is None:
@@ -331,7 +409,7 @@ def create_app(
 
         async def build_factory() -> Callable[[Any], RunSession]:
             return await _session_factory(
-                runtime, thread_id=thread_id, prompt=prompt
+                runtime, thread_id=thread_id, prompt=prompt, images=images
             )
 
         try:
@@ -390,7 +468,7 @@ def create_app(
             messages = await runtime.messages(thread_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="thread not found") from exc
-        return _event_payload(messages_snapshot(messages))
+        return _event_payload(messages_snapshot(messages, thread_id))
 
     @app.get("/threads/{thread_id}/messages")
     async def messages(thread_id: str) -> dict[str, Any]:
@@ -497,6 +575,36 @@ def create_app(
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="approval not found") from exc
         return approval.model_dump(mode="json", by_alias=True)
+
+    @app.get("/threads/{thread_id}/artifacts/{artifact_id}")
+    async def artifact(thread_id: str, artifact_id: str) -> Response:
+        """Serve a stored artifact's raw bytes (user-uploaded images today).
+
+        History snapshots reference images by this URL (a relative path the
+        frontend resolves against its base url), so a long thread never bloats
+        the history JSON with inline base64 — the browser loads each image on
+        demand. Auth is the same ``require_auth`` middleware as every other
+        endpoint; ``artifact_id`` is validated inside the artifact store.
+        """
+        _canonical_thread_id({"threadId": thread_id})
+        if not re.fullmatch(r"art_[A-Za-z0-9_-]{1,80}", artifact_id):
+            raise HTTPException(
+                status_code=400, detail="artifactId must match art_[A-Za-z0-9_-]{1,80}"
+            )
+        try:
+            data, media_type = await runtime.read_artifact(thread_id, artifact_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="artifact not found") from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="artifact not found") from exc
+        if media_type is None:
+            # Only ``put_bytes`` (image) artifacts are served; a missing media
+            # type means a text artifact slipped through, which we refuse rather
+            # than guess a content type.
+            raise HTTPException(
+                status_code=415, detail="artifact has no recorded media type"
+            )
+        return Response(content=data, media_type=media_type)
 
     # Raw, untranslated event channel for the debug viewer. Kept separate from
     # the translated /agent stream: this one is full-fidelity observation only.

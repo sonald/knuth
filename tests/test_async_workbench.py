@@ -113,7 +113,7 @@ class _WorkbenchRuntime:
             )
         ]
 
-    def start(self, prompt: str, *, listeners=()):
+    def start(self, prompt: str, *, listeners=(), images=()):
         self.calls.append(("start", prompt, None))
         status = self.statuses.pop(0) if self.statuses else RunStatus.SUCCEEDED
         usage = self.usages.pop(0) if self.usages else None
@@ -834,7 +834,7 @@ class AsyncCLIWorkbenchAppTests(unittest.TestCase):
                 raise RuntimeError("boom")
 
         class Runtime(_WorkbenchRuntime):
-            def start(self, prompt: str, *, listeners=()):
+            def start(self, prompt: str, *, listeners=(), images=()):
                 return ErrorSession()
 
         async def scenario() -> tuple[str, list[str]]:
@@ -859,7 +859,7 @@ class AsyncCLIWorkbenchAppTests(unittest.TestCase):
                 raise RuntimeError("boom")
 
         class Runtime(_WorkbenchRuntime):
-            def start(self, prompt: str, *, listeners=()):
+            def start(self, prompt: str, *, listeners=(), images=()):
                 session = ErrorSession("run-error")
                 self.sessions.append(session)
                 return session

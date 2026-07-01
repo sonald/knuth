@@ -38,11 +38,15 @@ from knuth.core.invocations import (
     args_hash_for,
 )
 from knuth.core.messages import (
+    IMAGE_EXT_BY_MEDIA_TYPE,
+    ImageRef,
     InferenceMessage,
     InferenceRole,
     SystemSection,
     SystemSectionSource,
     ToolCall,
+    UserImageInput,
+    ext_for_image_media_type,
 )
 from knuth.core.runs import AgentRun, Artifact
 from knuth.core.skills import SkillInfo, SkillMetadata, SkillSource
@@ -64,6 +68,8 @@ __all__ = [
     "DurableRuntimeEventDraft",
     "ErrorInfo",
     "EventDurability",
+    "IMAGE_EXT_BY_MEDIA_TYPE",
+    "ImageRef",
     "InferenceEvent",
     "InferenceMessage",
     "InferenceRole",
@@ -84,6 +90,8 @@ __all__ = [
     "SystemSectionSource",
     "ToolCall",
     "ToolCallDecision",
+    "UserImageInput",
+    "ext_for_image_media_type",
     "ToolEffect",
     "ToolInvocation",
     "ToolInvocationStatus",

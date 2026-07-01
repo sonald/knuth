@@ -1,13 +1,16 @@
 import argparse
 import inspect
 import json
+import mimetypes
 import sys
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 
 import anyio
 from rich.console import Console
 from rich.text import Text
 
+from knuth.core.messages import IMAGE_EXT_BY_MEDIA_TYPE, UserImageInput
 from knuth_cli import __version__
 from knuth_cli.repl import run_interactive, run_resume, run_single
 from knuth_cli.runtime import build_runtime
@@ -47,8 +50,43 @@ async def _handle_run(runtime: AgentRuntime, args: argparse.Namespace) -> int:
         if not prompt.strip():
             sys.stderr.write("error: prompt is empty\n")
             return 2
-        return await run_single(runtime, console, prompt)
+        images = _load_images(args.image, console)
+        if images is None:
+            return 2
+        return await run_single(runtime, console, prompt, images=images)
     return await run_interactive(runtime, console)
+
+
+def _load_images(
+    paths: list[str] | None, console: Console
+) -> list[UserImageInput] | None:
+    if not paths:
+        return []
+    inputs: list[UserImageInput] = []
+    for raw in paths:
+        path = Path(raw).expanduser()
+        if not path.is_file():
+            console.print(
+                Text(f"error: image not found: {raw}", style="bold red")
+            )
+            return None
+        media_type, _ = mimetypes.guess_type(str(path))
+        if media_type not in IMAGE_EXT_BY_MEDIA_TYPE:
+            console.print(
+                Text(
+                    f"error: unsupported image type for {raw}: "
+                    f"{media_type or 'unknown'} (expected png/jpeg/gif/webp)",
+                    style="bold red",
+                )
+            )
+            return None
+        data = path.read_bytes()
+        inputs.append(
+            UserImageInput(
+                data=data, media_type=media_type, filename=path.name
+            )
+        )
+    return inputs
 
 
 async def _handle_events(runtime: AgentRuntime, args: argparse.Namespace) -> int:
@@ -198,6 +236,13 @@ async def async_main(
         "--once",
         metavar="PROMPT",
         help="Run one agent turn and exit. Kept for compatibility.",
+    )
+    run_parser.add_argument(
+        "--image",
+        metavar="PATH",
+        action="append",
+        default=None,
+        help="Attach an image (png/jpeg/gif/webp) to the prompt. Repeatable.",
     )
     subparsers.add_parser("runs", help="List recent runs").add_argument(
         "--limit", type=int, default=20, help="Max runs to list"

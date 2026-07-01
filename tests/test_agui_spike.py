@@ -7,6 +7,7 @@ event translation and the FastAPI/anyio streaming path without a live model.
 
 from __future__ import annotations
 
+import base64
 import json
 import tempfile
 import unittest
@@ -21,7 +22,11 @@ from knuth.core.events import (
     InferenceReasoningCompleted,
     InferenceReasoningDelta,
 )
-from knuth.core.messages import InferenceMessage, InferenceRole, ToolCall as CoreToolCall
+from knuth.core.messages import (
+    InferenceMessage,
+    InferenceRole,
+    ToolCall as CoreToolCall,
+)
 from knuth_cli.tools import create_cli_tool_provider
 from knuth_llmd import InferenceConfig
 from knuth_runtime import MemoryRunLedger, build_memory_runtime
@@ -99,6 +104,32 @@ class _ScriptedSpikeClient:
             run_id=config.run_id,
             message=InferenceMessage(
                 role=InferenceRole.ASSISTANT, content="The file says hello."
+            ),
+        )
+
+
+class _CapturingSpikeClient:
+    """One-turn client that records the inbound user message list verbatim."""
+
+    model = "capturing-spike-model"
+
+    def __init__(self) -> None:
+        self.captured: list[list[InferenceMessage]] = []
+
+    async def stream(self, messages, tools, config, runtime=None):
+        self.captured.append(list(messages))
+        from knuth.core.events import InferenceGenerationStarted
+
+        gen = "capturing-gen-1"
+        yield InferenceGenerationStarted(
+            generation_id=gen, seq=1, run_id=config.run_id, model=self.model
+        )
+        yield InferenceGenerationCompleted(
+            generation_id=gen,
+            seq=2,
+            run_id=config.run_id,
+            message=InferenceMessage(
+                role=InferenceRole.ASSISTANT, content="image acknowledged"
             ),
         )
 
@@ -323,6 +354,317 @@ class AGUIM2Tests(unittest.TestCase):
 
         # tool call comes before the final answer
         self.assertLess(types.index("TOOL_CALL_RESULT"), ts)
+
+    def test_agent_passes_multimodal_user_images_to_runtime(self) -> None:
+        # A user message with AG-UI image parts (data source, base64) must reach
+        # the runtime hydrated as multimodal content, while the durable user
+        # message event stores only the artifact_id.
+        pixel = base64.b64encode(b"\x89PNG fake bytes").decode("ascii")
+        with tempfile.TemporaryDirectory() as workspace:
+            client = _CapturingSpikeClient()
+            runtime = build_memory_runtime(
+                inference_client=client,
+                inference_config=InferenceConfig(),
+                ledger=MemoryRunLedger(),
+                tool_broker=ToolBroker(create_default_registry(), PolicyEngine()),
+                artifact_root=Path(workspace),
+            )
+            app = create_app(runtime)
+            with TestClient(app) as test_client:
+                events = self._post_agent(
+                    test_client,
+                    {
+                        "threadId": "run_img_1",
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": "describe this"},
+                                    {
+                                        "type": "image",
+                                        "source": {
+                                            "type": "data",
+                                            "value": pixel,
+                                            "mimeType": "image/png",
+                                        },
+                                    },
+                                ],
+                            }
+                        ],
+                    },
+                )
+
+        # Run completed.
+        self.assertEqual(
+            [e["type"] for e in events][0], "RUN_STARTED"
+        )
+
+        # The model received a hydrated multimodal user message.
+        user_msgs = [
+            m
+            for turn in client.captured
+            for m in turn
+            if m.role == InferenceRole.USER and m.images
+        ]
+        self.assertTrue(user_msgs, "image user message never reached the model")
+        payload = user_msgs[0].to_litellm_message()
+        image_parts = [
+            part for part in payload["content"] if part.get("type") == "image_url"
+        ]
+        self.assertEqual(len(image_parts), 1)
+        self.assertIn("data:image/png;base64,", image_parts[0]["image_url"]["url"])
+
+        # The durable user.message event carries only the artifact_id, no base64.
+        # Re-derive it by querying the runtime's raw ledger messages.
+        async def fetch_user_event():
+            ledger_messages = await runtime.messages("run_img_1")
+            return ledger_messages
+
+        ledger_user_msgs = anyio.run(fetch_user_event)
+        image_user = [m for m in ledger_user_msgs if m.role == InferenceRole.USER and m.images]
+        self.assertEqual(len(image_user), 1)
+        self.assertIsNotNone(image_user[0].images[0].artifact_id)
+        self.assertIsNone(image_user[0].images[0].data)
+
+    def test_agent_rejects_oversized_image(self) -> None:
+        from knuth_agui.app import _MAX_IMAGE_BYTES
+
+        too_big = base64.b64encode(b"x" * (_MAX_IMAGE_BYTES + 1)).decode("ascii")
+        with tempfile.TemporaryDirectory() as workspace:
+            runtime = build_memory_runtime(
+                inference_client=_CapturingSpikeClient(),
+                inference_config=InferenceConfig(),
+                ledger=MemoryRunLedger(),
+                tool_broker=ToolBroker(create_default_registry(), PolicyEngine()),
+                artifact_root=Path(workspace),
+            )
+            app = create_app(runtime)
+            with TestClient(app) as test_client:
+                events = self._post_agent(
+                    test_client,
+                    {
+                        "threadId": "run_img_big",
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": "x"},
+                                    {
+                                        "type": "image",
+                                        "source": {
+                                            "type": "data",
+                                            "value": too_big,
+                                            "mimeType": "image/png",
+                                        },
+                                    },
+                                ],
+                            }
+                        ],
+                    },
+                    expected_status=413,
+                )
+        self.assertEqual(events, [])
+
+    def test_agent_rejects_unsupported_image_mime(self) -> None:
+        with tempfile.TemporaryDirectory() as workspace:
+            runtime = build_memory_runtime(
+                inference_client=_CapturingSpikeClient(),
+                inference_config=InferenceConfig(),
+                ledger=MemoryRunLedger(),
+                tool_broker=ToolBroker(create_default_registry(), PolicyEngine()),
+                artifact_root=Path(workspace),
+            )
+            app = create_app(runtime)
+            with TestClient(app) as test_client:
+                self._post_agent(
+                    test_client,
+                    {
+                        "threadId": "run_img_bad_mime",
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": [
+                                    {
+                                        "type": "image",
+                                        "source": {
+                                            "type": "data",
+                                            "value": "AAAA",
+                                            "mimeType": "image/bmp",
+                                        },
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                    expected_status=400,
+                )
+
+    def test_artifact_endpoint_serves_uploaded_image(self) -> None:
+        pixel = base64.b64encode(b"\x89PNG fake bytes").decode("ascii")
+        with tempfile.TemporaryDirectory() as workspace:
+            runtime = build_memory_runtime(
+                inference_client=_CapturingSpikeClient(),
+                inference_config=InferenceConfig(),
+                ledger=MemoryRunLedger(),
+                tool_broker=ToolBroker(create_default_registry(), PolicyEngine()),
+                artifact_root=Path(workspace),
+            )
+            app = create_app(runtime)
+            with TestClient(app) as test_client:
+                self._post_agent(
+                    test_client,
+                    {
+                        "threadId": "run_img_dl",
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": "see image"},
+                                    {
+                                        "type": "image",
+                                        "source": {
+                                            "type": "data",
+                                            "value": pixel,
+                                            "mimeType": "image/png",
+                                        },
+                                    },
+                                ],
+                            }
+                        ],
+                    },
+                )
+                # Recover the artifact_id from the durable user message.
+                async def fetch_artifact_id():
+                    for m in await runtime.messages("run_img_dl"):
+                        if m.role == InferenceRole.USER and m.images:
+                            return m.images[0].artifact_id
+                    return None
+
+                artifact_id = anyio.run(fetch_artifact_id)
+                self.assertIsNotNone(artifact_id)
+
+                response = test_client.get(
+                    f"/threads/run_img_dl/artifacts/{artifact_id}"
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.headers["content-type"], "image/png")
+                self.assertEqual(response.content, b"\x89PNG fake bytes")
+
+    def test_artifact_endpoint_requires_auth_when_token_configured(self) -> None:
+        # The image download endpoint is gated by the same require_auth
+        # middleware as every other route — an unauthenticated request is 401,
+        # and a valid bearer token serves the bytes.
+        pixel = base64.b64encode(b"\x89PNG fake bytes").decode("ascii")
+        with tempfile.TemporaryDirectory() as workspace:
+            runtime = build_memory_runtime(
+                inference_client=_CapturingSpikeClient(),
+                inference_config=InferenceConfig(),
+                ledger=MemoryRunLedger(),
+                tool_broker=ToolBroker(create_default_registry(), PolicyEngine()),
+                artifact_root=Path(workspace),
+            )
+            app = create_app(runtime, auth_token="secret-token")
+            with TestClient(app) as test_client:
+                upload = test_client.post(
+                    "/agent",
+                    json={
+                        "threadId": "run_img_auth",
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": "see image"},
+                                    {
+                                        "type": "image",
+                                        "source": {
+                                            "type": "data",
+                                            "value": pixel,
+                                            "mimeType": "image/png",
+                                        },
+                                    },
+                                ],
+                            }
+                        ],
+                    },
+                    headers={"authorization": "Bearer secret-token"},
+                )
+                self.assertEqual(upload.status_code, 200, upload.text)
+
+                async def fetch_artifact_id():
+                    for m in await runtime.messages("run_img_auth"):
+                        if m.role == InferenceRole.USER and m.images:
+                            return m.images[0].artifact_id
+                    return None
+
+                artifact_id = anyio.run(fetch_artifact_id)
+                self.assertIsNotNone(artifact_id)
+
+                unauth = test_client.get(f"/threads/run_img_auth/artifacts/{artifact_id}")
+                self.assertEqual(unauth.status_code, 401)
+
+                authed = test_client.get(
+                    f"/threads/run_img_auth/artifacts/{artifact_id}",
+                    headers={"authorization": "Bearer secret-token"},
+                )
+                self.assertEqual(authed.status_code, 200)
+                self.assertEqual(authed.content, b"\x89PNG fake bytes")
+
+
+        # History must round-trip the image as a URL part (lazy-loaded by the
+        # browser), not inline base64 — a long thread stays small in the JSON.
+        pixel = base64.b64encode(b"\x89PNG fake bytes").decode("ascii")
+        with tempfile.TemporaryDirectory() as workspace:
+            runtime = build_memory_runtime(
+                inference_client=_CapturingSpikeClient(),
+                inference_config=InferenceConfig(),
+                ledger=MemoryRunLedger(),
+                tool_broker=ToolBroker(create_default_registry(), PolicyEngine()),
+                artifact_root=Path(workspace),
+            )
+            app = create_app(runtime)
+            with TestClient(app) as test_client:
+                self._post_agent(
+                    test_client,
+                    {
+                        "threadId": "run_img_hist",
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": "see image"},
+                                    {
+                                        "type": "image",
+                                        "source": {
+                                            "type": "data",
+                                            "value": pixel,
+                                            "mimeType": "image/png",
+                                        },
+                                    },
+                                ],
+                            }
+                        ],
+                    },
+                )
+                history = test_client.get(
+                    "/threads/run_img_hist/history"
+                ).json()
+        user_msgs = [
+            m for m in history["messages"] if m["role"] == "user"
+        ]
+        self.assertTrue(user_msgs, "no user message in history")
+        content = user_msgs[0]["content"]
+        self.assertIsInstance(content, list)
+        image_parts = [p for p in content if p.get("type") == "image"]
+        self.assertEqual(len(image_parts), 1)
+        source = image_parts[0]["source"]
+        self.assertEqual(source["type"], "url")
+        self.assertEqual(source["mimeType"], "image/png")
+        self.assertTrue(
+            source["value"].startswith("threads/run_img_hist/artifacts/art_"),
+            source["value"],
+        )
+        # No inline base64 anywhere in the history payload.
+        self.assertNotIn(pixel, json.dumps(history))
 
     def test_stream_can_execute_cli_read_file_tool_provider(self) -> None:
         with tempfile.TemporaryDirectory() as workspace:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import warnings
@@ -560,6 +561,28 @@ def _configure_litellm_callbacks_from_env(litellm: object) -> None:
         for callback in callbacks:
             if callback not in target:
                 target.append(callback)
+    _silence_litellm_proxy_otel_warning()
+
+
+class _LitellmProxyOtelWarningFilter(logging.Filter):
+    """Drop the noisy "Proxy Server is not installed" warning.
+
+    The OTel/Langfuse-OTel loggers inherit from litellm's ``OpenTelemetry``
+    integration, whose ``__init__`` tries to import the litellm proxy server.
+    We never run the proxy (SDK-only usage), so this ImportError-driven warning
+    is spurious and fires on every process. Filtering the exact message keeps
+    other genuine LiteLLM warnings visible.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return "Proxy Server is not installed" not in record.getMessage()
+
+
+_LITELLM_PROXY_OTEL_FILTER = _LitellmProxyOtelWarningFilter()
+
+
+def _silence_litellm_proxy_otel_warning() -> None:
+    logging.getLogger("LiteLLM").addFilter(_LITELLM_PROXY_OTEL_FILTER)
 
 
 _CHATGPT_STREAMING_PATCH_LOCK = anyio.Lock()
@@ -680,9 +703,32 @@ def _to_responses_input_items(
     return [
         {
             "role": message.role.value,
-            "content": message.content or "",
+            "content": _responses_user_content(message),
         }
     ]
+
+
+def _responses_user_content(message: InferenceMessage) -> Any:
+    """Responses-API content for a user message.
+
+    The Responses API takes structured content parts (``input_text`` /
+    ``input_image``) rather than the chat-style ``image_url`` block. Images
+    without a hydrated ``data`` payload fall back to plain text.
+    """
+    resolved = message.resolved_images()
+    if message.role != InferenceRole.USER or not resolved:
+        return message.content or ""
+    parts: list[dict[str, Any]] = []
+    if message.content:
+        parts.append({"type": "input_text", "text": message.content})
+    for image in resolved:
+        parts.append(
+            {
+                "type": "input_image",
+                "image_url": f"data:{image.media_type};base64,{image.data}",
+            }
+        )
+    return parts
 
 
 def _to_responses_tool(tool: dict[str, Any]) -> dict[str, Any]:

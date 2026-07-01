@@ -13,6 +13,7 @@ from knuth.core.events import (
     UserMessageDraft,
     ledger_message_id,
 )
+from knuth.core.messages import ImageRef, UserImageInput, ext_for_image_media_type
 from knuth.core.types import ErrorInfo, RunStatus
 from knuth_llmd import InferenceConfig, InferenceRuntimeOptions
 
@@ -44,11 +45,13 @@ class RunSession:
         runtime_options: InferenceRuntimeOptions | None = None,
         on_entered: Callable[[Self], None] | None = None,
         on_exited: Callable[[Self], None] | None = None,
+        images: Iterable[UserImageInput] = (),
     ) -> None:
         self._mode = mode
         self._services = services
         self._inference_config = inference_config
         self._prompt = prompt
+        self._images = tuple(images)
         self._run_id = run_id
         self._initial_listeners = tuple(listeners)
         self._runtime_options = runtime_options
@@ -185,14 +188,20 @@ class RunSession:
         if self._mode == "start":
             if self._prompt is None:
                 raise RuntimeError("start session missing prompt")
-            event = await invocation.emit(UserMessageDraft(content=self._prompt))
+            images = await self._store_images(invocation.run_id)
+            event = await invocation.emit(
+                UserMessageDraft(content=self._prompt, images=images)
+            )
             await self._run_after_user_message_committed(invocation, event.seq)
             return
         run = await self._services.ledger.get_run(invocation.run_id)
         if self._mode == "continue":
             if self._prompt is None:
                 raise ValueError("prompt is required to continue a run")
-            event = await invocation.emit(UserMessageDraft(content=self._prompt))
+            images = await self._store_images(invocation.run_id)
+            event = await invocation.emit(
+                UserMessageDraft(content=self._prompt, images=images)
+            )
             await self._run_after_user_message_committed(invocation, event.seq)
             # A finished or interrupted run continues by opening a fresh turn:
             # the new user input flips it back to RUNNING. The abandoned work of
@@ -210,6 +219,31 @@ class RunSession:
                 f"run {invocation.run_id} is {run.status.value} and cannot be resumed"
             )
         await invocation.emit(RunResumedDraft(cause="user_resume"))
+
+    async def _store_images(self, run_id: str) -> list[ImageRef]:
+        """Persist raw user image bytes to the artifact store and return the
+        durable references (artifact_id only — no base64 in the ledger)."""
+        if not self._images:
+            return []
+        store = self._services.artifact_store
+        refs: list[ImageRef] = []
+        for image in self._images:
+            ext = ext_for_image_media_type(image.media_type)
+            stored = await store.put_bytes(
+                run_id,
+                image.data,
+                kind="user_image",
+                ext=ext,
+                media_type=image.media_type,
+            )
+            refs.append(
+                ImageRef(
+                    artifact_id=stored.id,
+                    media_type=image.media_type,
+                    filename=image.filename,
+                )
+            )
+        return refs
 
     async def _run_after_user_message_committed(
         self, invocation: RuntimeInvocation, user_message_seq: int
