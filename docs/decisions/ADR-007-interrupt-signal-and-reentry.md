@@ -6,10 +6,6 @@ Accepted
 ## 日期
 2026-06-16
 
-## 实现规格
-
-详细需求、分层设计、Claude Code 参考点、实现阶段和验收矩阵见 [可中断运行机制需求与设计](../interrupt-requirements-and-design.md)。
-
 ## 背景
 
 一次 CLI 交互复现暴露了两组问题：
@@ -75,6 +71,8 @@ tool-batch interrupt collapse 必须通过 `RunLedger.apply_many(...)` 或等价
 - cancel：终止整个 run，进入 `CANCELLED`；
 - Ctrl+C：只退出当前本地交互 UI，run 仍保持 `WAITING_APPROVAL`；
 - 自然语言如“继续”或 “go on”：不直接送入模型，因为当前还有未解决 approval。
+
+第一版 `AgentRuntime.cancel(run_id)` 只接受 `WAITING_APPROVAL`。它在一次 `RunLedger.apply_many(...)` 事务中拒绝全部 pending approval，为未执行工具补齐 `denied` 或 `interrupted` observation，关闭 batch，最后写入 `run.cancelled`。它不查找或中断 live `RunSession`，不运行 message middleware，也不写 `conversation.notice`；其他 run status 调用 `cancel` 一律报错。active work 只能由 session owner 调用 `RunSession.interrupt(...)`，在 safe point 收口为 `INTERRUPTED`。
 
 `WAITING_TOOL_RESULT` 下，runtime 正在等待外部/client tool 结果。passive UI disconnect 或本地 Ctrl+C 只退出当前等待 UI/订阅，run 仍保持 `WAITING_TOOL_RESULT`。重新进入时恢复等待。第一版不隐式 abandon 这个 wait；如果未来需要“放弃等待 client tool result”，必须是显式控制，并写入 model-visible tool observation 后再继续。
 

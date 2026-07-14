@@ -10,7 +10,7 @@ from knuth.core.events import (
     InferenceGenerationCompleted,
     RuntimeEvent,
 )
-from knuth.core.invocations import Approval, ToolInvocation
+from knuth.core.invocations import Approval, ToolInvocation, ToolInvocationStatus
 from knuth.core.messages import InferenceMessage, InferenceRole, UserImageInput
 from knuth.core.runs import AgentRun
 from knuth.core.skills import SkillInfo
@@ -36,6 +36,7 @@ from knuth_runtime.context import (
 from knuth_runtime.artifacts import FilesystemArtifactStore
 from knuth_runtime.ledger import (
     EventRedactor,
+    LedgerError,
     MemoryRunLedger,
     RefoldStats,
     RunLedger,
@@ -90,7 +91,6 @@ class AgentRuntime:
         self._services = services
         self._inference_config = inference_config
         self._default_listeners = tuple(default_listeners)
-        self._live_sessions: dict[str, RunSession] = {}
 
     async def run_once(
         self, prompt: str, *, images: Iterable[UserImageInput] = ()
@@ -113,8 +113,6 @@ class AgentRuntime:
             prompt=prompt,
             run_id=run_id,
             listeners=(*self._default_listeners, *listeners),
-            on_entered=self._track_session,
-            on_exited=self._untrack_session,
             images=images,
         )
 
@@ -133,8 +131,6 @@ class AgentRuntime:
             run_id=run_id,
             prompt=prompt,
             listeners=(*self._default_listeners, *listeners),
-            on_entered=self._track_session,
-            on_exited=self._untrack_session,
             images=images,
         )
 
@@ -150,8 +146,6 @@ class AgentRuntime:
             inference_config=self._inference_config,
             run_id=run_id,
             listeners=(*self._default_listeners, *listeners),
-            on_entered=self._track_session,
-            on_exited=self._untrack_session,
         )
 
     async def approve(self, approval_id: str) -> Approval:
@@ -263,88 +257,71 @@ class AgentRuntime:
         return run.status
 
     async def cancel(self, run_id: str, reason: str = "cancelled by user") -> RunStatus:
-        """Cancel a non-terminal run through the runtime control surface."""
-        live_session = self._live_sessions.get(run_id)
-        if live_session is not None:
-            live_session.interrupt(reason)
+        """Atomically terminate a run waiting for tool approval."""
         ledger = self._services.ledger
         state = await ledger.run_state(run_id)
-        for approval in state.pending_approvals:
-            await ledger.apply(
-                run_id,
-                ApprovalResolvedDraft(approval_id=approval.id, resolution="denied"),
+        if state.run.status != RunStatus.WAITING_APPROVAL:
+            raise LedgerError(
+                f"run {run_id} cannot be cancelled from status "
+                f"{state.run.status.value}; expected waiting_approval"
             )
-        state = await ledger.run_state(run_id)
-        if state.open_batch is not None:
-            from knuth.core.invocations import ToolInvocationStatus
+        batch = state.open_batch
+        if batch is None:
+            raise LedgerError(
+                f"run {run_id} is waiting for approval without an open batch"
+            )
 
-            async def apply_event(draft) -> None:
-                await ledger.apply(run_id, draft)
-
-            async def after_completion() -> None:
-                await self._run_after_tool_result_committed(run_id)
-
-            for inv in state.open_batch.by_status(ToolInvocationStatus.DENIED):
-                if inv.observation_recorded:
-                    continue
-                await apply_event(
+        drafts = [
+            ApprovalResolvedDraft(approval_id=approval.id, resolution="denied")
+            for approval in state.pending_approvals
+        ]
+        for invocation in batch.invocations:
+            if invocation.observation_recorded:
+                continue
+            if invocation.status in {
+                ToolInvocationStatus.AWAITING_APPROVAL,
+                ToolInvocationStatus.DENIED,
+            }:
+                drafts.append(
                     ToolInvocationCompletedDraft(
-                        tool_call_id=inv.tool_call_id,
-                        tool_name=inv.tool_name,
+                        tool_call_id=invocation.tool_call_id,
+                        tool_name=invocation.tool_name,
                         outcome="denied",
                         observation=(
-                            inv.denied_observation
-                            or f"Tool {inv.tool_name} was not executed: the run was cancelled."
+                            invocation.denied_observation
+                            or f"Tool {invocation.tool_name} was not executed: approval was cancelled."
                         ),
                         tool_status="cancelled",
                     )
                 )
-                await after_completion()
-            state = await ledger.run_state(run_id)
-            if state.open_batch is not None:
-                for inv in state.open_batch.by_status(
-                    ToolInvocationStatus.WAITING_TOOL_RESULT,
-                    ToolInvocationStatus.RUNNING,
-                    ToolInvocationStatus.UNKNOWN,
-                ):
-                    if inv.observation_recorded:
-                        continue
-                    await apply_event(
-                        ToolInvocationCompletedDraft(
-                            tool_call_id=inv.tool_call_id,
-                            tool_name=inv.tool_name,
-                            outcome="failed",
-                            observation=(
-                                f"Tool {inv.tool_name} did not return a result:"
-                                " the run was cancelled."
-                            ),
-                            tool_status="cancelled",
-                        )
+                continue
+            if invocation.status == ToolInvocationStatus.APPROVED:
+                drafts.append(
+                    ToolInvocationCompletedDraft(
+                        tool_call_id=invocation.tool_call_id,
+                        tool_name=invocation.tool_name,
+                        outcome="interrupted",
+                        observation=(
+                            f"Tool {invocation.tool_name} was not executed:"
+                            " the run was cancelled before it ran."
+                        ),
+                        tool_status="cancelled",
                     )
-                    await after_completion()
-            state = await ledger.run_state(run_id)
-            if state.open_batch is not None:
-                await self._abandon_unstarted_in_batch(
-                    apply_event,
-                    state.open_batch,
-                    after_completion,
                 )
-            state = await ledger.run_state(run_id)
-            if state.open_batch is not None and all(
-                inv.observation_recorded for inv in state.open_batch.invocations
-            ):
-                await ledger.apply(
-                    run_id, ToolBatchClosedDraft(batch_id=state.open_batch.batch_id)
-                )
-        await ledger.apply(run_id, RunCancelledDraft(reason=reason))
-        return (await ledger.get_run(run_id)).status
+                continue
+            raise LedgerError(
+                f"run {run_id} cannot be cancelled while tool "
+                f"{invocation.tool_call_id} is {invocation.status.value}"
+            )
 
-    def _track_session(self, session: RunSession) -> None:
-        self._live_sessions[session.run_id] = session
-
-    def _untrack_session(self, session: RunSession) -> None:
-        if self._live_sessions.get(session.run_id) is session:
-            del self._live_sessions[session.run_id]
+        drafts.extend(
+            [
+                ToolBatchClosedDraft(batch_id=batch.batch_id),
+                RunCancelledDraft(reason=reason),
+            ]
+        )
+        await ledger.apply_many(run_id, drafts)
+        return RunStatus.CANCELLED
 
     async def runs(self, limit: int = 20) -> list[AgentRun]:
         return await self._services.ledger.list_runs(limit)

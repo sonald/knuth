@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from contextlib import AsyncExitStack
 from typing import Self
 
@@ -43,8 +43,6 @@ class RunSession:
         run_id: str | None = None,
         listeners: Iterable[RuntimeEventListener] = (),
         runtime_options: InferenceRuntimeOptions | None = None,
-        on_entered: Callable[[Self], None] | None = None,
-        on_exited: Callable[[Self], None] | None = None,
         images: Iterable[UserImageInput] = (),
     ) -> None:
         self._mode = mode
@@ -55,15 +53,12 @@ class RunSession:
         self._run_id = run_id
         self._initial_listeners = tuple(listeners)
         self._runtime_options = runtime_options
-        self._on_entered = on_entered
-        self._on_exited = on_exited
         self._exit_stack: AsyncExitStack | None = None
         self._task_group: anyio.abc.TaskGroup | None = None
         self._observation: LiveRuntimeObservation | None = None
         self._interrupts = InterruptController(run_id=run_id)
         self._done = anyio.Event()
         self._entered = False
-        self._registered = False
         self._final_result: RunResult | None = None
         self._error: BaseException | None = None
 
@@ -94,9 +89,6 @@ class RunSession:
             for listener in self._initial_listeners:
                 await self._observation.add_listener(listener)
             await self._prepare_run_id()
-            if self._on_entered is not None:
-                self._on_entered(self)
-                self._registered = True
             # The controller is created once in __init__ so an interrupt that
             # races __aenter__ is not lost; never recreate it here.
             invocation = RuntimeInvocation(
@@ -114,7 +106,6 @@ class RunSession:
             # listener drain tasks would leak.
             if self._task_group is not None:
                 self._task_group.cancel_scope.cancel()
-            self._unregister()
             await self._exit_stack.aclose()
             raise
         return self
@@ -122,17 +113,14 @@ class RunSession:
     async def __aexit__(self, exc_type, exc, tb) -> None:
         if self._task_group is None or self._exit_stack is None:
             return
-        try:
-            if not self._done.is_set():
-                self._task_group.cancel_scope.cancel()
-            if self._observation is not None:
-                with anyio.CancelScope(shield=True):
-                    await self._observation.aclose()
-            if self._done.is_set():
-                self._task_group.cancel_scope.cancel()
-            await self._exit_stack.__aexit__(exc_type, exc, tb)
-        finally:
-            self._unregister()
+        if not self._done.is_set():
+            self._task_group.cancel_scope.cancel()
+        if self._observation is not None:
+            with anyio.CancelScope(shield=True):
+                await self._observation.aclose()
+        if self._done.is_set():
+            self._task_group.cancel_scope.cancel()
+        await self._exit_stack.__aexit__(exc_type, exc, tb)
 
     def interrupt(self, reason: str = "user_stop") -> bool:
         """Trigger this invocation's interrupt signal and wake blocking awaits.
@@ -278,18 +266,8 @@ class RunSession:
                 status=status,
             )
         except Exception as exc:
-            run = await self._services.ledger.get_run(invocation.run_id)
-            if run.status == RunStatus.CANCELLED:
-                status = RunStatus.CANCELLED
-                events = await self._services.ledger.list_events(invocation.run_id)
-                self._final_result = RunResult(
-                    answer=answer_from_events(events),
-                    run_id=invocation.run_id,
-                    status=status,
-                )
-            else:
-                self._error = exc
-                error = ErrorInfo(code=exc.__class__.__name__, message=str(exc))
+            self._error = exc
+            error = ErrorInfo(code=exc.__class__.__name__, message=str(exc))
         finally:
             await invocation.emit(
                 RunInvocationEndedDraft(
@@ -301,8 +279,3 @@ class RunSession:
             if self._observation is not None:
                 await self._observation.aclose()
             self._done.set()
-
-    def _unregister(self) -> None:
-        if self._registered and self._on_exited is not None:
-            self._on_exited(self)
-        self._registered = False
