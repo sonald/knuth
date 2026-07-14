@@ -87,6 +87,9 @@ shell 输出太长时，Knuth 会把完整 stdout / stderr 存到本地 artifact
 | `knuth-agui` | `knuth_agui` | 把已有 `AgentRuntime` 暴露成 AG-UI 服务。 |
 | `knuth-im` | `knuth_im` | 装配 Web/IM 场景需要的 runtime，并启动后端。 |
 
+开发者先读 [当前架构](docs/architecture.md) 和 [领域词汇](CONTEXT.md)；需要了解设计原因时，
+通过 [ADR 索引](docs/decisions/README.md) 选择相关决策，不必遍历全部历史文档。
+
 ## 安装与配置
 
 Knuth 使用 `uv`，Python 版本要求 `>=3.12`。
@@ -124,6 +127,10 @@ KNUTH_API_KEY=...
 | `KNUTH_SKILL_HOT_RELOAD` | 是否热加载 skills。 |
 | `KNUTH_LITELLM_CALLBACKS` | LiteLLM callbacks，例如 Langfuse。 |
 
+使用 Langfuse v3 时，把 `KNUTH_LITELLM_CALLBACKS=langfuse_otel` 与 Langfuse 的
+public key、secret key、host 一起放入环境或根目录 `.env`。未显式配置 callback 时默认不
+向外部观测服务发送模型输入输出。
+
 ## CLI 使用
 
 一次性运行：
@@ -132,13 +139,20 @@ KNUTH_API_KEY=...
 uv run knuth run "总结这个仓库"
 ```
 
+附加图片输入，可重复使用 `--image`：
+
+```bash
+uv run knuth run --image screenshot.png "分析这个界面"
+```
+
 进入交互模式：
 
 ```bash
 uv run knuth run
 ```
 
-交互模式里可以直接输入问题，也可以用 slash command：`/help`、`/tools`、`/resume`、`/status`、`/usage`、`/exit`。
+交互模式里可以直接输入问题，也可以用 slash command：`/help`、`/tools`、`/resume`、
+`/status`、`/usage`、`/pending`、`/interrupt`、`/exit`。
 
 常用命令：
 

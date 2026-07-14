@@ -1,14 +1,11 @@
 # knuth-agui
 
-AG-UI transport for an already-constructed Knuth `AgentRuntime`.
+把已经构造好的 Knuth `AgentRuntime` 适配成 AG-UI/HTTP/SSE。该包不构造 runtime，
+不选择工具、prompt 或 policy；这些由 `knuth-im` 等 host 决定。
 
-This package owns HTTP/SSE protocol adaptation only. It does not build a
-runtime, choose tools, choose prompts, or set policy. Host packages such as
-`knuth-im` construct the runtime and pass it to `create_app(...)`.
+## 数据流
 
-## Architecture
-
-```
+```text
 AgentRuntime
   -> RuntimeEventListener
   -> AGUITranslator
@@ -16,32 +13,26 @@ AgentRuntime
   -> FastAPI StreamingResponse
 ```
 
-## Endpoints
+## 端点
 
-- `POST /agent`: AG-UI SSE run stream. `threadId == run_id`; missing
-  `threadId` generates a canonical `run_<uuid>` id.
-- `GET /threads`: list ledger runs for the conversation sidebar.
-- `GET /threads/{threadId}/history`: return `MESSAGES_SNAPSHOT` rebuilt from
-  the ledger.
-- `GET /threads/{threadId}/messages`: alias for history.
-- `GET /threads/{threadId}/approvals`: list pending approvals for restoring
-  approval cards after conversation switches or reloads.
-- `POST /pause`: pause a created/running run.
-- `POST /approve`: resolve an approval; callers then open a new `/agent`
-  resume stream.
-- `POST /tool_result`: record an AG-UI client-tool result; callers then open a
-  new `/agent` resume stream.
+- `POST /agent`：AG-UI SSE；`threadId == run_id`
+- `GET /threads`：列出 runs
+- `GET /threads/{threadId}/history`：从 ledger 重建消息快照
+- `GET /threads/{threadId}/messages`：history 别名
+- `GET /threads/{threadId}/approvals`：待审批项
+- `POST /stop`：中断 live active work
+- `POST /pause`：进入可恢复暂停
+- `POST /approve`：解决审批，调用方随后打开/附着 `/agent`
+- `POST /tool_result`：记录 client-tool result，调用方随后继续 `/agent`
 
-`threadId`/`runId` values must match `run_[A-Za-z0-9_-]{1,80}` before they can
-enter the runtime as a durable run id.
+SSE 断开只取消订阅，不终止 live invocation。生命周期语义见
+[ADR-013](../../docs/decisions/ADR-013-agui-live-invocation-lifecycle.md)。
 
-AG-UI client tools are exposed through `AGUIClientToolProvider`, a normal
-runtime-registered `ToolProvider` owned by this package and wired by the host.
-External/client tools enter the durable `waiting_tool_result` state until
-`/tool_result` records the observation.
+`threadId` / `runId` 进入 durable state 前必须匹配 `run_[A-Za-z0-9_-]{1,80}`。
+AG-UI client tools 通过 host 注册的 `AGUIClientToolProvider` 进入 runtime registry。
 
-## Test
+## 测试
 
 ```bash
-uv run python -m unittest tests.test_agui_spike
+uv run python -m unittest tests.test_agui_spike tests.test_agui_live
 ```

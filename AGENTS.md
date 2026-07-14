@@ -15,7 +15,9 @@ Triage 使用默认的五角色标签词汇。参见 `docs/agents/triage-labels.
 
 ### 领域文档
 
-这是一个 single-context repo：如果根目录存在 `CONTEXT.md`，需要读取它；同时读取 `docs/decisions/` 下的架构决策。参见 `docs/agents/domain.md`。
+这是一个 single-context repo：先读取 `CONTEXT.md` 和 `docs/architecture.md`，再通过
+`docs/decisions/README.md` 只选择与改动领域相关的 Accepted ADR。不要默认遍历全部历史
+ADR。参见 `docs/agents/domain.md`。
 
 ## IM desktop app 构建
 

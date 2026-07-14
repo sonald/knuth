@@ -1,37 +1,20 @@
 # knuth-im
 
-Host/runtime wiring for the Knuth IM web agent.
+Knuth IM 的 host/runtime 装配层。它负责环境、模型配置、SQLite ledger、system prompt、
+server tools、AG-UI client-tool provider 和进程入口，再把构造好的 `AgentRuntime` 交给
+`knuth-agui.create_app(...)`。
 
-`knuth-im` owns environment loading, model configuration, SQLite ledger choice,
-CLI system prompt/tool wiring, AG-UI client-tool provider registration, and the
-process entrypoint. It passes the constructed `AgentRuntime` into
-`knuth-agui.create_app(...)`.
+默认 server tools 与 CLI 一致；危险工具继续经过 runtime policy/approval。
 
-The host currently exposes the same local tool surface as `knuth-cli`: default
-server tools (`read_file`, `write_file`, `shell`, `python`) plus CLI-local
-tools (`edit_file`, `glob`, `grep`).
-Risky tools still go through the runtime policy/approval path.
+## 运行
 
-## Run
-
-Set `KNUTH_API_KEY`, `KNUTH_BASE_URL`, and `KNUTH_MODEL` in the environment or
-repo-root `.env`, then run:
+在环境或根目录 `.env` 设置模型配置后：
 
 ```bash
 uv run knuth-im
 ```
 
-Optional environment:
-
-- `KNUTH_TIMEOUT`, default `60`
-- `KNUTH_IM_HOST`, default `127.0.0.1`
-- `KNUTH_IM_PORT`, default `8000`
-- `KNUTH_IM_DB_PATH`, default `~/.knuth/knuth-im.db`
-- `KNUTH_IM_WORKSPACE`, optional process working directory for local tools
-- `KNUTH_IM_AUTH_TOKEN`, optional local bearer token for protected endpoints
-- `KNUTH_IM_ENV_FILE`, default `.env`
-
-Equivalent CLI flags are available for sidecar hosts:
+常用参数：
 
 ```bash
 uv run knuth-im \
@@ -42,6 +25,8 @@ uv run knuth-im \
   --auth-token "$KNUTH_IM_AUTH_TOKEN"
 ```
 
-When `--auth-token` is set, `/healthz` remains public for startup polling and
-other AG-UI endpoints require `Authorization: Bearer <token>` or
-`X-Knuth-Auth-Token`.
+对应环境变量为 `KNUTH_IM_HOST`、`KNUTH_IM_PORT`、`KNUTH_IM_DB_PATH`、
+`KNUTH_IM_WORKSPACE`、`KNUTH_IM_AUTH_TOKEN` 和 `KNUTH_IM_ENV_FILE`。
+
+设置 auth token 后，`/healthz` 仍公开用于启动探测，其余 AG-UI 端点要求 bearer token
+或 `X-Knuth-Auth-Token`。

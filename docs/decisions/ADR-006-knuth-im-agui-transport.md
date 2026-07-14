@@ -1,7 +1,11 @@
 # ADR-006: knuth-im 与 AG-UI transport 边界
 
 ## 状态
-Accepted
+Superseded by ADR-013
+
+本文保留早期 Web transport 方案的历史背景；当前 transport、live invocation、SSE
+disconnect、`/stop` 与 `/pause` 语义以
+[ADR-013](ADR-013-agui-live-invocation-lifecycle.md)为准。
 
 ## 日期
 2026-06-14

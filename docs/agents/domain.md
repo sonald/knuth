@@ -1,19 +1,19 @@
-# Domain Docs
+# 领域文档读取规则
 
-How the engineering skills should consume this repo's domain documentation when exploring the codebase.
+这是一个 single-context repo。
 
-## Layout
+## 默认入口
 
-This is a single-context repo.
+1. 读取根目录 `CONTEXT.md`，使用项目已有领域词汇；
+2. 读取 `docs/architecture.md`，了解当前代码边界；
+3. 读取 `docs/decisions/README.md`，只选择与改动领域相关的 Accepted ADR；
+4. Superseded ADR 仅在需要追溯历史原因时读取。
 
-- Read `CONTEXT.md` at the repo root when it exists.
-- Read architectural decision records under `docs/decisions/` when they touch the area being changed.
-- If these files do not exist, proceed silently. Do not suggest creating them upfront.
+如果这些文件不存在，继续工作，不要为了补形式先创建文档。
 
-## Use the glossary's vocabulary
+## 冲突处理
 
-When output names a domain concept, use the term as defined in `CONTEXT.md`. If the concept is missing, note the gap instead of inventing new project language.
+当前代码与测试高于描述性文档；Accepted ADR 记录“为什么”。如果代码、架构总览和 ADR
+冲突，应明确指出，不要静默选择一份，也不要从旧设计文档推导现行契约。
 
-## Flag ADR conflicts
-
-If output contradicts an existing decision document, surface it explicitly rather than silently overriding it.
+输出领域概念时使用 `CONTEXT.md` 中的名称。缺少词汇时先指出缺口，不要顺手增加新实体。

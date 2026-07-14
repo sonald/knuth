@@ -41,7 +41,8 @@ Accepted
 
 ### `artifact_ref` 语义反转
 
-引入 L1 后，`tool.invocation_completed` 的字段语义改变。`artifact_ref` **字段本身**确实只有这条流水线引用（`runtime_events.py` 定义、`loop.py` 写入、`context.py` 复水、`ledger.py` 一处不变量），可安全重定义；**但同批要删的 `observation_preview` 另有外部消费者**——CLI [render.py](../../packages/knuth-cli/src/knuth_cli/render.py) 与 AGUI [translator.py](../../packages/knuth-agui/src/knuth_agui/translator.py) 都读它。因此整个事件 shape 变更**并非无消费者**，必须与这两个 consumer **同一不可拆切片**迁移（见[实现文档](../artifact-store-and-condensation-implementation.md) §7）。字段变更：
+引入 L1 后，`tool.invocation_completed` 的字段语义改变。这组字段已经与 CLI、AG-UI
+consumer 同批迁移完成：
 
 - `observation`：从"可选、大则为 None"升级为**必填的最终模型可见文本**。
 - 原文存档：复活今天无人消费的 `ToolResult.artifacts`（或重定义 `artifact_ref`）承载存档指针，**永不复水进 tape**。

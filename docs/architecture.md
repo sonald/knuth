@@ -1,0 +1,99 @@
+# Knuth 当前架构
+
+本文只描述当前代码已经实现的架构。历史选择与替代方案见
+[ADR 索引](decisions/README.md)；命令和配置见根目录 [README](../README.md)。
+
+## 事实优先级
+
+发生冲突时按以下顺序判断：
+
+1. 当前代码与测试；
+2. 状态为 Accepted 的 ADR；
+3. 本文与 `CONTEXT.md`；
+4. README 和包级说明。
+
+非 ADR 的旧设计、实现计划和评审记录不作为现行规范。
+
+## 包边界
+
+| 包 | 职责 |
+|---|---|
+| `knuth-core` | 消息、事件、run、审批、工具调用、artifact、skill 等共享模型。 |
+| `knuth-llmd` | 模型请求、provider 适配与 `InferenceEvent`。 |
+| `knuth-toold` | 工具 provider、registry、broker、内置工具与 skill 加载。 |
+| `knuth-runtime` | agent loop、ledger、投影、审批、恢复、middleware 与 runtime control。 |
+| `knuth-cli` | CLI 配置、系统提示、交互命令、异步 workbench 和本地工具。 |
+| `knuth-agui` | 把已有 `AgentRuntime` 适配成 HTTP/SSE/AG-UI；不构造 runtime。 |
+| `knuth-im` | IM host，负责配置、工具、策略、ledger 与 runtime 装配。 |
+| `apps/knuth-im-web` | Next.js/Electron UI 与本地 sidecar 生命周期。 |
+
+依赖方向保持向内：host 组合 runtime，runtime 组合 llmd/toold/core；底层包不依赖
+CLI、Web 或 Electron。
+
+## 运行与控制
+
+`AgentRuntime` 是控制门面：
+
+- `start` 新建 run；
+- `continue_run` 追加用户输入；
+- `resume` 从已有等待点继续；
+- `approve` / `deny` 只解决审批；
+- `pause` 进入可恢复状态；
+- active invocation 由其所有者通过 `RunSession.interrupt` 停止；
+- `cancel` 当前只终止 `WAITING_APPROVAL`，并原子关闭审批与工具批次。
+
+`RunSession` 只代表一次进程内 invocation。持久 run、状态和历史属于 ledger，不属于
+session。`RuntimeEventListener` 只观察，不返回控制决策。
+
+## 事件、ledger 与投影
+
+`InferenceEvent` 表达模型边界的流式事实；`RuntimeEvent` 表达运行时语义。durable
+runtime events 通过 `RunLedger.apply` / `apply_many` 写入，状态和查询视图由事件同步
+投影得到。
+
+`RunLedger` 是持久状态的唯一写入口。工具批次、中断收口等多事件语义必须使用单事务
+写入，避免恢复时看到半套事实。
+
+模型消息由 durable events 重建为 `MessageTape`。`MessageProjectionCheckpoint` 是读取
+缓存，不改变语义；损坏或缺失时回退到完整 fold。
+
+## 模型上下文
+
+`ContextBuilder` 只负责投影：
+
+1. 从 ledger 加载当前 model-visible conversation；
+2. 聚合 `SystemSectionProvider`，生成每轮重算的 system preamble；
+3. 组装可见工具；
+4. 生成 `ContextSnapshot` 后冻结本次请求输入。
+
+`MessageMiddleware` 不原地修改历史。它在明确 checkpoint 上生成 insert/replace patch，
+由 runner 编译成 append-only projection events。稳定前缀走 `SystemSectionProvider`；
+结构化消息变化走 middleware。
+
+## 工具、审批与 artifact
+
+`ToolProvider` 拥有工具集合，`ToolRegistry` 只注册 provider 并建立索引，`ToolBroker`
+负责提案与执行。风险策略和审批位于 runtime/policy 边界，不由工具实现路径围栏。
+
+工具 observation 是必填的模型可见文本。大原始输出由工具写入独立
+`FilesystemArtifactStore`，observation 只保留摘要和可查询路径；artifact 不从 ledger
+复水回上下文。secret 在事件 append 和 artifact 写入前脱敏。
+
+## CLI 与 IM
+
+TTY CLI 默认使用 `AsyncCLIWorkbench`。active invocation 期间的普通输入保存在 host
+侧 pending 队列；只读或控制命令可立即执行。pending 不是 runtime event，也不在真正
+`continue_run` 前进入 durable history。
+
+AG-UI 的 `threadId` 等于 `run_id`。`knuth-agui` 的 SSE 只是订阅；断开连接不会暂停或
+中断 live invocation。live manager 由 host/transport 持有，UI `/stop` 显式中断 active
+work，`/pause` 保留可恢复暂停语义。详见 ADR-013。
+
+## 明确未实现
+
+- 通用 `BlockingHook` / `HookPoint` 执行框架；
+- daemon/worker lease 与跨进程 live-session 接管；
+- workflow IR、tool cache、rollback/compensation；
+- 多用户、多租户与远程 artifact backend。
+
+这些内容不是当前公共契约；出现真实需求时再单独设计。

@@ -57,4 +57,3 @@ shell 现有的 `~/.knuth/offload/shell/...` 私有卸载**不做兼容、直接
 ## 后续 / 未决
 
 - **被引用 artifact 的磁盘封顶**：v1 只显式 `reclaim_run` + 孤儿 `gc()`，被引用 artifact 不自动淘汰。要做自动封顶需引入 artifact-reclaimed 状态 + 续聊时死路径呈现为 `[expired]`（一次性 durable 改写），属后续工作。
-- 其余实现细节见 [实现文档](../artifact-store-and-condensation-implementation.md)。

@@ -5,7 +5,7 @@ Accepted
 
 > 注：本文的 `SystemPreamble` / `SystemSectionProvider` 决策仍有效；其中对
 > `MessageMiddleware` 的旧式描述已由
-> [MessageMiddleware 需求与设计](../message-middleware-requirements-and-design.md)
+> [ADR-010](ADR-010-middleware-redesign.md)
 > 修订。新的 `MessageMiddleware` 是生命周期 checkpoint 上的
 > `MessageTape` rewrite 组件，而不是一次性的 `ContextView` mutator。
 

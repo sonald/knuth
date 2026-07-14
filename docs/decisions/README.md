@@ -1,0 +1,21 @@
+# 架构决策索引
+
+开发时先读 [当前架构](../architecture.md)，再按主题读取相关 Accepted ADR。Superseded
+ADR 只用于追溯原因，不是现行规范。
+
+| ADR | 状态 | 主题 | 当前替代关系 |
+|---|---|---|---|
+| ADR-002 | Accepted | 强类型事件语言 | 当前有效 |
+| ADR-003 | Accepted | SystemPreamble 与 SystemSectionProvider | middleware 部分以 ADR-010 为准 |
+| ADR-004 | Accepted | RuntimeControl、RunSession、观察与控制边界 | hook 为未实现保留项 |
+| ADR-005 | Accepted | 内置工具零路径策略 | 当前有效 |
+| ADR-006 | Superseded | 早期 knuth-im / AG-UI transport | 由 ADR-013 取代 |
+| ADR-007 | Accepted | interrupt、pause、cancel 与交互重入 | 当前有效 |
+| ADR-008 | Accepted | 工具自有 observation condensation | 当前有效 |
+| ADR-009 | Accepted | 独立文件系统 ArtifactStore | 当前有效 |
+| ADR-010 | Accepted | MessageMiddleware projection events | 当前有效 |
+| ADR-011 | Accepted | MessageProjectionCheckpoint | 当前有效 |
+| ADR-012 | Accepted | AsyncCLIWorkbench 与交互命令 | 当前有效 |
+| ADR-013 | Accepted | AG-UI live invocation 与 SSE 生命周期 | 当前有效 |
+
+ADR-001 未在仓库历史中出现，不补占位文件。

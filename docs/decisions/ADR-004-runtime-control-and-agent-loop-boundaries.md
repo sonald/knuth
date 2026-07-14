@@ -5,7 +5,7 @@ Accepted
 
 > 注：本文关于 runtime control、live observation、blocking hook 的边界仍有效；
 > 其中 `MessageMiddleware` 的能力描述已由
-> [MessageMiddleware 需求与设计](../message-middleware-requirements-and-design.md)
+> [ADR-010](ADR-010-middleware-redesign.md)
 > 修订。新的 `MessageMiddleware` 是生命周期 checkpoint 上的
 > `MessageTape` rewrite 组件，middleware 通过 patches / anchors 表达消息改写，
 > 不通过 hook 直接 mutate context。
@@ -50,7 +50,11 @@ listener queue 收尾时，`RunSession` 先关闭 send side，让 listener drain
 
 `run_agent_loop(...)` 不接受 `on_event` / `live_event_sink` 参数。`RunSession` 创建 invocation-scoped live observation hub，并把它作为 `RuntimeInvocation` 的一部分交给 agent loop。agent loop 通过 invocation 发射 runtime events；它不认识 listener、queue、renderer 或 WebSocket。
 
-`BlockingHook` 是控制 seam，不是数据 mutation seam。v0 hooks 只允许 `continue / pause / terminate`，不允许改写 context、messages、tools、tool intent、proposal 或 inference config。需要贡献稳定 preamble fragment 走 `SystemSectionProvider`；需要在安全 checkpoint 上做消息注入、遮蔽、替换、压缩或 tool result redaction，走 `MessageMiddleware` / `MessageTape` rewrite pipeline；需要改变工具提案和策略走 `ToolBroker` / `PolicyEngine`。
+`BlockingHook` 是保留但尚未实现的控制 seam，不是数据 mutation seam。若以后实现，首版
+只允许 `continue / pause / terminate`，不允许改写 context、messages、tools、tool intent、
+proposal 或 inference config。当前稳定 preamble fragment 走 `SystemSectionProvider`；安全
+checkpoint 上的消息注入、遮蔽、替换或压缩走 `MessageMiddleware`；工具提案和策略变化走
+`ToolBroker` / `PolicyEngine`。
 
 第一版 `HookPoint` 只放在状态边界或外部副作用前，不铺满所有内部步骤。`run.before_turn` 放在 context build 之前。Hook point 不自动对应 RuntimeEvent；只有 hook 导致的状态结果才形成 timeline fact。
 

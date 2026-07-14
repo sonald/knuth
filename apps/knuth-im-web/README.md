@@ -1,111 +1,47 @@
 # knuth-im-web
 
-Next.js Run Timeline UI for the Knuth IM agent.
+Knuth IM 的 Next.js timeline UI 与 Electron 桌面壳。前端通过 `@ag-ui/client` 直连
+`knuth-agui`，展示 durable history、审批、工具状态和内置 `browser_context` client tool。
 
-The app talks directly to `knuth-agui` with `@ag-ui/client`, renders durable run
-history as a timeline, supports approval resume, and exposes the built-in
-client-side `browser_context` tool. Client tool results are submitted to
-`/tool_result`, then the app opens a new `/agent` resume stream for the same
-thread.
-
-## Run
-
-Backend:
+## 开发
 
 ```bash
+# 仓库根目录启动后端
 uv run knuth-im
-```
 
-Frontend:
-
-```bash
+# 当前目录启动前端
 npm install
 npm run dev
 ```
 
-By default the app talks to `http://127.0.0.1:8000`. Override it with
-`NEXT_PUBLIC_KNUTH_AGUI_URL`.
+默认后端为 `http://127.0.0.1:8000`，可用 `NEXT_PUBLIC_KNUTH_AGUI_URL` 覆盖。
 
-## Desktop App
+## Electron
 
-The Electron shell packages the current Next.js UI as a static desktop app.
-Electron main now manages the `knuth-im` backend as a localhost sidecar. In
-development it launches the workspace package with `uv run knuth-im`; packaged
-builds run `npm run sidecar:build` first so Electron Builder can include the
-PyInstaller `onedir` `sidecar/knuth-im/` artifact through `extraResources`.
+Electron main 管理本地 `knuth-im` sidecar。开发环境通过 `uv run knuth-im` 启动 workspace
+包；打包前 `sidecar:build` 使用 PyInstaller 生成 `onedir`，再由 Electron Builder 通过
+`extraResources` 收入应用。
 
-The renderer obtains the sidecar endpoint and per-launch bearer token from the
-preload bridge. The token is not persisted and is not written to repo files.
-Model configuration is entered in the desktop Settings panel. Non-secret values
-are stored in the app user-data directory. The API key is stored in a local
-`secrets.json` file with owner-only file permissions (`0600`) and is never
-returned to the renderer. Saving settings restarts the local sidecar with
-`KNUTH_API_KEY`, `KNUTH_BASE_URL`,
-`KNUTH_MODEL`, and `KNUTH_TIMEOUT` in the child process environment; packaged
-users do not need to launch the app from a shell or manage environment
-variables themselves.
-
-First launch requires:
-
-- Model endpoint, for example an OpenAI-compatible `/v1` URL
-- Model name
-- API key
-- Workspace directory
-
-Development shell:
+renderer 从 preload bridge 获取 sidecar endpoint 和每次启动生成的 bearer token。模型的
+非 secret 配置保存在 app user-data；API key 保存在权限为 `0600` 的本地 `secrets.json`，
+不会返回 renderer。保存设置会重启 sidecar。
 
 ```bash
 npm run electron:dev
-```
-
-Directory package for local verification:
-
-```bash
 npm run electron:dir
-```
-
-Signed/release packaging can build on top of the same entry point:
-
-```bash
 npm run electron:build
 ```
 
-The packaging scripts default `ELECTRON_MIRROR` to
-`https://npmmirror.com/mirrors/electron/` so local builds do not depend on
-GitHub release asset availability. Set `ELECTRON_MIRROR` before the command to
-use a different mirror.
+本地 macOS 构建默认 ad-hoc sign；Developer ID signing/notarization 留给发布流水线。
 
-Local macOS builds are ad-hoc signed by the `afterPack` hook. Developer ID
-signing/notarization is intentionally left for the release pipeline.
-
-Sidecar smoke test:
-
-```bash
-npm run smoke:sidecar
-```
-
-Packaged sidecar binary smoke test:
-
-```bash
-npm run smoke:sidecar-binary
-```
-
-Real provider smoke test using the repository root `.env`:
-
-```bash
-npm run smoke:sidecar-real-env
-```
-
-Build only the standalone backend executable:
+## 验证
 
 ```bash
 npm run sidecar:build
+npm run smoke:sidecar
+npm run smoke:sidecar-binary
+npm run smoke:sidecar-real-env
 ```
 
-`sidecar:build` creates a PyInstaller `onedir` bundle instead of a `onefile`
-executable. The directory form avoids unpacking the whole Python app on every
-launch, which materially improves repeated desktop startup time. The build also
-collects LiteLLM data files and the `tiktoken_ext` namespace plugins. Both are
-required for packaged model calls: LiteLLM needs its model metadata JSON, and
-`tiktoken` needs `tiktoken_ext.openai_public` for encodings such as
-`cl100k_base`.
+`sidecar:build` 使用 `onedir`，并收集 LiteLLM 数据文件与 `tiktoken_ext` namespace plugins，
+避免每次启动解包整个 Python 应用。

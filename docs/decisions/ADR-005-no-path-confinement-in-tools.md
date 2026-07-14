@@ -10,7 +10,9 @@ Accepted
 
 `_ExecutionContextTool`（knuth-toold `builtins.py` 与 knuth-cli `tools/files.py` 各有一份）让所有内置文件工具和子进程工具在构造时持有一个 `cwd`，并在路径解析时强制 `path.is_relative_to(execution_dir)`，越出该目录即抛 "path must stay within the execution directory"。
 
-追溯来历：这个约束最早出现在 v0 初始实现 commit（`df1d5dc Implement Knuth v0 architecture`）中；`docs/knuth-v0-design.md` §9.2 仅有一句"路径沙箱统一用 `Path.is_relative_to`（现实现已正确），禁止 `str.startswith`"——讨论的是实现手法（防 `startswith` 前缀漏洞），从未论证"是否应当限制工具的访问范围"；`docs/decisions/` 中没有任何 ADR 记录这个决定。它是实现细节固化成的隐式全局行为，不是被审视过的设计。
+追溯来历：这个约束最早出现在 v0 初始实现 commit（`df1d5dc Implement Knuth v0
+architecture`）中，讨论的是路径沙箱的实现手法，从未论证“是否应当限制工具的访问
+范围”。当时也没有 ADR 记录这个决定；它是实现细节固化成的隐式全局行为。
 
 这个设计实际上把两个框架不该有的意见塞进了工具实现：
 
@@ -37,7 +39,7 @@ Knuth 是通用 agent 框架。"什么样的路径是合理的"不是框架的�
 - 写操作的风险面没有放大：`write_file` / `edit_file`（LOCAL_WRITE）和 `shell` / `python`（DANGEROUS）依旧 REQUIRES_APPROVAL，审批时可见具体路径/命令。
 - 测试不再以 `ReadFileTool(tmp_path)` 的形式注入临时目录，改用绝对路径指向临时文件。
 - 若未来出现单进程承载多个 run、且各 run 需要不同工作目录的宿主（daemon），届时 cwd 是按 invocation 注入的执行事实，应经由 `ToolRuntimeContext` 进入，而不是恢复工具构造参数。
-- `docs/knuth-v0-design.md` §9.2 "路径沙箱"一条作废，由本 ADR 取代。
+- 旧 v0 设计中的“路径沙箱”约束作废，由本 ADR 取代。
 
 ## 考虑过的替代方案
 

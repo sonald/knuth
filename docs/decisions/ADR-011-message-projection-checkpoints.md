@@ -1,12 +1,18 @@
-# 架构变更决策：MessageProjectionCheckpoint 作为 message projection 读取缓存
+# ADR-011: MessageProjectionCheckpoint 作为 message projection 读取缓存
 
-状态：Accepted
-日期：2026-06-23
+## 状态
+Accepted
+
+## 日期
+2026-06-23
 相关模块：`MessageTape`、`ContextBuilder`、`MessageMiddlewareRunner`、`RunLedger`、`ProjectionCheckpointWriter`
 
 ## 背景
 
-Knuth 的模型上下文读取当前会从 run 的完整 durable event history 重建 `MessageTape`。长 run 下，这让 `ContextBuilder` 和 `MessageMiddlewareRunner` 在每次请求或 middleware checkpoint 前重复从头 fold 历史。`docs/knuth-v0-design.md` 曾预留 `run.checkpoint`，但当前要解决的问题更窄：只优化 model-visible message projection 的重建成本。
+Knuth 的模型上下文读取曾经需要从 run 的完整 durable event history 重建
+`MessageTape`。长 run 下，这让 `ContextBuilder` 和 `MessageMiddlewareRunner` 在每次请求
+或 middleware checkpoint 前重复从头 fold 历史。当前要解决的问题更窄：只优化
+model-visible message projection 的重建成本，不引入通用 runtime checkpoint。
 
 ## 决策
 
