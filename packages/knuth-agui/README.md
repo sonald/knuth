@@ -20,6 +20,7 @@ AgentRuntime
 - `GET /threads/{threadId}/history`：从 ledger 重建消息快照
 - `GET /threads/{threadId}/messages`：history 别名
 - `GET /threads/{threadId}/approvals`：待审批项
+- `GET /threads/{threadId}/tool-requests`：从 ledger 恢复待完成的 client-tool 请求
 - `POST /stop`：中断 live active work
 - `POST /pause`：进入可恢复暂停
 - `POST /approve`：解决审批，调用方随后打开/附着 `/agent`
@@ -29,7 +30,8 @@ SSE 断开只取消订阅，不终止 live invocation。生命周期语义见
 [ADR-013](../../docs/decisions/ADR-013-agui-live-invocation-lifecycle.md)。
 
 `threadId` / `runId` 进入 durable state 前必须匹配 `run_[A-Za-z0-9_-]{1,80}`。
-AG-UI client tools 通过 host 注册的 `AGUIClientToolProvider` 进入 runtime registry。
+AG-UI client tools 通过 host 注册的 `AGUIClientToolProvider` 进入 runtime registry。实时
+`knuth.tool_result_required` 只负责唤醒前端；刷新、切换会话或进程重启后以前述只读端点为准。
 
 ## 测试
 

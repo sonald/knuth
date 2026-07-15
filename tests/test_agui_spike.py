@@ -197,6 +197,60 @@ class _ScriptedClientToolClient:
         )
 
 
+class _ScriptedMixedToolClient:
+    """Request local, client, then local tools in one ordered batch."""
+
+    model = "scripted-mixed-tool-model"
+
+    def __init__(self, fact_path: str) -> None:
+        self._fact_path = fact_path
+        self.calls = 0
+
+    async def stream(self, messages, tools, config, runtime=None):
+        self.calls += 1
+        from knuth.core.events import InferenceGenerationStarted
+
+        gen = f"mixed-tool-gen-{self.calls}"
+        yield InferenceGenerationStarted(
+            generation_id=gen, seq=1, run_id=config.run_id, model=self.model
+        )
+        if self.calls == 1:
+            yield InferenceGenerationCompleted(
+                generation_id=gen,
+                seq=2,
+                run_id=config.run_id,
+                message=InferenceMessage(
+                    role=InferenceRole.ASSISTANT,
+                    content="",
+                    tool_calls=[
+                        CoreToolCall(
+                            tool_call_id="local-call-1",
+                            name="read_file",
+                            arguments={"path": self._fact_path},
+                        ),
+                        CoreToolCall(
+                            tool_call_id="client-call-1",
+                            name="browser_context",
+                            arguments={},
+                        ),
+                        CoreToolCall(
+                            tool_call_id="local-call-2",
+                            name="read_file",
+                            arguments={"path": self._fact_path},
+                        ),
+                    ],
+                ),
+            )
+            return
+
+        yield InferenceGenerationCompleted(
+            generation_id=gen,
+            seq=2,
+            run_id=config.run_id,
+            message=InferenceMessage(role=InferenceRole.ASSISTANT, content="done"),
+        )
+
+
 class _ScriptedApprovalClient:
     """Ask for a dangerous server tool so the runtime waits for approval."""
 
@@ -283,6 +337,20 @@ class AGUIM2Tests(unittest.TestCase):
             include_default_tools=False,
         )
         return runtime, scripted_client, client_tool_provider
+
+    def _mixed_tool_runtime(self, workspace: str):
+        fact_path = Path(workspace, "fact.txt")
+        fact_path.write_text("hello", encoding="utf-8")
+        scripted_client = _ScriptedMixedToolClient(str(fact_path))
+        client_tool_provider = create_agui_client_tool_provider()
+        runtime = build_memory_runtime(
+            inference_client=scripted_client,
+            inference_config=InferenceConfig(),
+            ledger=MemoryRunLedger(),
+            tool_providers=[client_tool_provider],
+            include_default_tools=True,
+        )
+        return runtime, client_tool_provider
 
     def _approval_runtime(self):
         return build_memory_runtime(
@@ -716,6 +784,23 @@ class AGUIM2Tests(unittest.TestCase):
             threads = client.get("/threads").json()["threads"]
             self.assertEqual(threads[0]["status"], "waiting_tool_result")
 
+            pending = client.get(f"/threads/{run_id}/tool-requests")
+            self.assertEqual(pending.status_code, 200, pending.text)
+            self.assertEqual(
+                pending.json(),
+                {
+                    "threadId": run_id,
+                    "requests": [
+                        {
+                            "runId": run_id,
+                            "toolCallId": "client-call-1",
+                            "toolName": "browser_context",
+                            "args": {},
+                        }
+                    ],
+                },
+            )
+
             tool_result = client.post(
                 "/tool_result",
                 json={
@@ -726,6 +811,19 @@ class AGUIM2Tests(unittest.TestCase):
             )
             self.assertEqual(tool_result.status_code, 200, tool_result.text)
             self.assertEqual(tool_result.json()["status"], "succeeded")
+            duplicate = client.post(
+                "/tool_result",
+                json={
+                    "runId": run_id,
+                    "toolCallId": "client-call-1",
+                    "result": {"href": "http://localhost:3000/", "locale": "en-US"},
+                },
+            )
+            self.assertEqual(duplicate.status_code, 409, duplicate.text)
+            self.assertEqual(
+                client.get(f"/threads/{run_id}/tool-requests").json()["requests"],
+                [],
+            )
 
             resumed = self._post_agent(
                 client,
@@ -762,6 +860,71 @@ class AGUIM2Tests(unittest.TestCase):
             "browser_context",
             [name for tool in global_tools if (name := _tool_name(tool)) is not None],
         )
+
+    def test_mixed_tool_batch_waits_in_plan_order(self) -> None:
+        with tempfile.TemporaryDirectory() as workspace:
+            runtime, client_tool_provider = self._mixed_tool_runtime(workspace)
+            app = create_app(runtime, client_tool_provider=client_tool_provider)
+            run_id = "run_mixed_tools_1"
+            with TestClient(app) as client:
+                first = self._post_agent(
+                    client,
+                    {
+                        "threadId": run_id,
+                        "messages": [{"role": "user", "content": "run the tools"}],
+                        "tools": [_BROWSER_CONTEXT_TOOL],
+                    },
+                )
+
+                result_ids = [
+                    event["toolCallId"]
+                    for event in first
+                    if event["type"] == "TOOL_CALL_RESULT"
+                ]
+                self.assertEqual(result_ids, ["local-call-1"])
+                waiting_index = next(
+                    index
+                    for index, event in enumerate(first)
+                    if event["type"] == "CUSTOM"
+                    and event["name"] == "knuth.tool_result_required"
+                )
+                local_result_index = next(
+                    index
+                    for index, event in enumerate(first)
+                    if event["type"] == "TOOL_CALL_RESULT"
+                )
+                self.assertLess(local_result_index, waiting_index)
+
+                pending = client.get(f"/threads/{run_id}/tool-requests").json()
+                self.assertEqual(
+                    [request["toolCallId"] for request in pending["requests"]],
+                    ["client-call-1"],
+                )
+
+                response = client.post(
+                    "/tool_result",
+                    json={
+                        "runId": run_id,
+                        "toolCallId": "client-call-1",
+                        "result": {"href": "http://localhost:3000/"},
+                    },
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+
+                resumed = self._post_agent(
+                    client,
+                    {
+                        "threadId": run_id,
+                        "messages": [],
+                        "tools": [_BROWSER_CONTEXT_TOOL],
+                    },
+                )
+                resumed_result_ids = [
+                    event["toolCallId"]
+                    for event in resumed
+                    if event["type"] == "TOOL_CALL_RESULT"
+                ]
+                self.assertEqual(resumed_result_ids, ["local-call-2"])
 
     def test_pending_approvals_endpoint_restores_approval_card_data(self) -> None:
         app = create_app(self._approval_runtime())

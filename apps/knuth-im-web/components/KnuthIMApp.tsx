@@ -48,13 +48,16 @@ import type {
 import {
   AGUIEvent,
   AgentConnection,
+  ClientToolRequest,
   ClientToolSpec,
   DEFAULT_AGENT_URL,
   PendingApproval,
   ThreadSummary,
+  ToolResultInput,
   WireMessage,
   fetchHistory,
   fetchPendingApprovals,
+  fetchPendingToolRequests,
   fetchThreads,
   resolveApproval,
   stopRun,
@@ -118,14 +121,6 @@ type ApprovalView = {
   reason: string;
   risk: string;
   preview: string;
-};
-
-type ClientToolRequest = {
-  runId: string;
-  threadId: string;
-  toolCallId: string;
-  toolName: string;
-  args: unknown;
 };
 
 type ThreadGroup = {
@@ -487,6 +482,26 @@ function appendApprovalItems(
         status: "waiting",
         toolCallId: approval.toolCallId,
         approvalId: approval.approvalId,
+      }),
+    items,
+  );
+}
+
+function appendClientToolItems(
+  items: TimelineItem[],
+  requests: ClientToolRequest[],
+): TimelineItem[] {
+  return requests.reduce(
+    (current, request) =>
+      upsertItem(current, {
+        id: `tool_${request.toolCallId}`,
+        kind: "tool",
+        title: request.toolName,
+        label: "Client",
+        body: request.toolName,
+        args: formatJsonish(request.args),
+        status: "waiting",
+        toolCallId: request.toolCallId,
       }),
     items,
   );
@@ -1277,101 +1292,130 @@ export function KnuthIMApp() {
     if (running || clientToolQueue.length === 0 || processingClientToolsRef.current) {
       return;
     }
-    const requests = [...clientToolQueue];
-    const processedKeys = new Set(requests.map(clientToolKey));
+    const request = clientToolQueue[0];
+    const key = clientToolKey(request);
+    if (submittedClientToolsRef.current.has(key)) {
+      setClientToolQueue((current) =>
+        current.filter((item) => clientToolKey(item) !== key),
+      );
+      return;
+    }
+    let cancelled = false;
     processingClientToolsRef.current = true;
 
     async function executeAndResume() {
+      const id = `tool_${request.toolCallId}`;
       try {
-        let resumeThreadId: string | undefined;
-        let submittedAny = false;
-        for (const request of requests) {
-          const key = clientToolKey(request);
-          if (submittedClientToolsRef.current.has(key)) {
-            continue;
+        setTimelineItems((current) =>
+          upsertItem(current, {
+            id,
+            kind: "tool",
+            title: request.toolName,
+            label: "Executing",
+            body: request.toolName,
+            args: formatJsonish(request.args),
+            timestamp: nowTime(),
+            status: "running",
+            toolCallId: request.toolCallId,
+          }),
+        );
+
+        let submission: ToolResultInput;
+        let renderedResult: string;
+        let executionFailed = false;
+        try {
+          const result = await executeClientTool(request.toolName, request.args);
+          submission = {
+            runId: request.runId,
+            toolCallId: request.toolCallId,
+            outcome: "succeeded",
+            result,
+          };
+          renderedResult = renderContent(result);
+        } catch (err) {
+          executionFailed = true;
+          renderedResult = err instanceof Error ? err.message : String(err);
+          submission = {
+            runId: request.runId,
+            toolCallId: request.toolCallId,
+            outcome: "failed",
+            error: renderedResult,
+          };
+        }
+
+        // ponytail: one immediate retry; reopening the thread is the durable
+        // retry path if the backend remains unavailable.
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          try {
+            await submitToolResult(agentConnection, submission);
+            break;
+          } catch (err) {
+            const pending = await fetchPendingToolRequests(
+              agentConnection,
+              request.threadId,
+            );
+            if (!pending.some((item) => clientToolKey(item) === key)) {
+              break;
+            }
+            if (attempt === 1) {
+              throw err;
+            }
           }
-          submittedClientToolsRef.current.add(key);
-          resumeThreadId = request.threadId || request.runId;
-          const id = `tool_${request.toolCallId}`;
+        }
+
+        submittedClientToolsRef.current.add(key);
+        if (!cancelled) {
           setTimelineItems((current) =>
             upsertItem(current, {
               id,
               kind: "tool",
               title: request.toolName,
-              label: "Executing",
+              label: executionFailed ? "Failed" : "Done",
               body: request.toolName,
               args: formatJsonish(request.args),
+              result: renderedResult,
               timestamp: nowTime(),
-              status: "running",
+              status: executionFailed ? "failed" : "done",
               toolCallId: request.toolCallId,
             }),
           );
-          try {
-            const result = await executeClientTool(request.toolName, request.args);
-            await submitToolResult(agentConnection, {
-              runId: request.runId,
-              toolCallId: request.toolCallId,
-              outcome: "succeeded",
-              result,
-            });
-            submittedAny = true;
-            setTimelineItems((current) =>
-              upsertItem(current, {
-                id,
-                kind: "tool",
-                title: request.toolName,
-                label: "Done",
-                body: request.toolName,
-                args: formatJsonish(request.args),
-                result: renderContent(result),
-                timestamp: nowTime(),
-                status: "done",
-                toolCallId: request.toolCallId,
-              }),
-            );
-          } catch (err) {
-            const message = err instanceof Error ? err.message : String(err);
-            try {
-              await submitToolResult(agentConnection, {
-                runId: request.runId,
-                toolCallId: request.toolCallId,
-                outcome: "failed",
-                error: message,
-              });
-              submittedAny = true;
-            } catch (submitErr) {
-              submittedClientToolsRef.current.delete(key);
-              setError(String(submitErr));
-            }
-            setTimelineItems((current) =>
-              upsertItem(current, {
-                id,
-                kind: "tool",
-                title: request.toolName,
-                label: "Failed",
-                body: request.toolName,
-                args: formatJsonish(request.args),
-                result: message,
-                timestamp: nowTime(),
-                status: "failed",
-                toolCallId: request.toolCallId,
-              }),
-            );
-          }
+          await runStream({
+            threadId: request.threadId || request.runId,
+            messages: [],
+          });
         }
-
-        if (submittedAny && resumeThreadId) {
-          await runStream({ threadId: resumeThreadId, messages: [] });
+      } catch (err) {
+        if (!cancelled) {
+          setTimelineItems((current) =>
+            upsertItem(current, {
+              id,
+              kind: "tool",
+              title: request.toolName,
+              label: "Submit failed",
+              body: request.toolName,
+              args: formatJsonish(request.args),
+              result: err instanceof Error ? err.message : String(err),
+              timestamp: nowTime(),
+              status: "waiting",
+              toolCallId: request.toolCallId,
+            }),
+          );
+          setError(
+            `Could not submit ${request.toolName} result; reopen the conversation to retry.`,
+          );
         }
       } finally {
         processingClientToolsRef.current = false;
         setClientToolQueue((current) =>
-          current.filter((request) => !processedKeys.has(clientToolKey(request))),
+          current.filter((item) => clientToolKey(item) !== key),
         );
       }
     }
 
     void executeAndResume();
+    return () => {
+      cancelled = true;
+    };
   }, [agentConnection, clientToolQueue, runStream, running]);
 
   const addImageFiles = useCallback(
@@ -1509,6 +1553,7 @@ export function KnuthIMApp() {
   };
 
   const selectThread = async (threadId: string) => {
+    const thread = threads.find((item) => item.threadId === threadId);
     abortRef.current?.abort();
     setRunning(false);
     setActiveThreadId(threadId);
@@ -1519,18 +1564,32 @@ export function KnuthIMApp() {
     setError(undefined);
     atBottomRef.current = true;
     try {
-      const [history, pendingApprovals] = await Promise.all([
+      const [history, pendingApprovals, pendingToolRequests] = await Promise.all([
         fetchHistory(agentConnection, threadId),
         fetchPendingApprovals(agentConnection, threadId),
+        fetchPendingToolRequests(agentConnection, threadId),
       ]);
       const approvalViews = pendingApprovals.map(approvalToView);
       setApprovals(approvalViews);
+      for (const request of pendingToolRequests) {
+        submittedClientToolsRef.current.delete(clientToolKey(request));
+      }
+      setClientToolQueue(pendingToolRequests);
       setTimelineItems(
-        appendApprovalItems(
-          historyToTimeline(history, agentConnection.baseUrl),
-          approvalViews,
+        appendClientToolItems(
+          appendApprovalItems(
+            historyToTimeline(history, agentConnection.baseUrl),
+            approvalViews,
+          ),
+          pendingToolRequests,
         ),
       );
+      if (
+        thread?.status === "waiting_tool_result" &&
+        pendingToolRequests.length === 0
+      ) {
+        await runStream({ threadId, messages: [] });
+      }
     } catch (err) {
       setError(String(err));
     }

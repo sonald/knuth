@@ -500,6 +500,31 @@ def create_app(
             ],
         }
 
+    @app.get("/threads/{thread_id}/tool-requests")
+    async def tool_requests(thread_id: str) -> dict[str, Any]:
+        _canonical_thread_id({"threadId": thread_id})
+        try:
+            state = await runtime.run_state(thread_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="thread not found") from exc
+        waiting = (
+            state.open_batch.by_status(ToolInvocationStatus.WAITING_TOOL_RESULT)
+            if state.open_batch is not None
+            else ()
+        )
+        return {
+            "threadId": thread_id,
+            "requests": [
+                {
+                    "runId": invocation.run_id,
+                    "toolCallId": invocation.tool_call_id,
+                    "toolName": invocation.tool_name,
+                    "args": invocation.args,
+                }
+                for invocation in waiting
+            ],
+        }
+
     @app.post("/pause")
     async def pause(request: Request) -> dict[str, str]:
         body = await request.json()

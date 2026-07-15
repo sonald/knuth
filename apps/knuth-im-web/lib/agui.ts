@@ -56,6 +56,14 @@ export type PendingApproval = {
   createdAt?: string;
 };
 
+export type ClientToolRequest = {
+  runId: string;
+  threadId: string;
+  toolCallId: string;
+  toolName: string;
+  args: unknown;
+};
+
 export type AGUIEvent = {
   type: string;
   [key: string]: unknown;
@@ -156,6 +164,24 @@ export async function fetchPendingApprovals(
   }
   const data = (await response.json()) as { approvals?: PendingApproval[] };
   return data.approvals ?? [];
+}
+
+export async function fetchPendingToolRequests(
+  endpoint: AgentEndpoint,
+  threadId: string,
+): Promise<ClientToolRequest[]> {
+  const connection = normalizeEndpoint(endpoint);
+  const response = await fetch(`${connection.baseUrl}/threads/${threadId}/tool-requests`, {
+    cache: "no-store",
+    headers: connection.headers,
+  });
+  if (!response.ok) {
+    throw new Error(await response.text());
+  }
+  const data = (await response.json()) as {
+    requests?: Omit<ClientToolRequest, "threadId">[];
+  };
+  return (data.requests ?? []).map((request) => ({ ...request, threadId }));
 }
 
 export async function pauseRun(endpoint: AgentEndpoint, runId: string): Promise<void> {

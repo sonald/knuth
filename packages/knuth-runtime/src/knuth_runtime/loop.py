@@ -539,23 +539,6 @@ async def _drive_open_batch(
         )
         return RunStatus.PAUSED
 
-    for inv in batch.by_status(ToolInvocationStatus.APPROVED):
-        if not await services.tool_broker.awaits_external_result(inv):
-            continue
-        await invocation.emit(
-            ToolInvocationAwaitingExternalResultDraft(
-                tool_call_id=inv.tool_call_id,
-                tool_name=inv.tool_name,
-                args=inv.args,
-            )
-        )
-
-    state = await services.ledger.run_state(run_id)
-    batch = state.open_batch
-    assert batch is not None
-    if batch.by_status(ToolInvocationStatus.WAITING_TOOL_RESULT):
-        return RunStatus.WAITING_TOOL_RESULT
-
     # Execute the approved calls serially in plan order, cooperating with the
     # interrupt signal. A user stop ends the whole turn, not just one tool.
     approved = list(batch.by_status(ToolInvocationStatus.APPROVED))
@@ -568,6 +551,16 @@ async def _drive_open_batch(
             )
             await _run_after_tool_result_committed(invocation)
             return RunStatus.INTERRUPTED
+
+        if await services.tool_broker.awaits_external_result(inv):
+            await invocation.emit(
+                ToolInvocationAwaitingExternalResultDraft(
+                    tool_call_id=inv.tool_call_id,
+                    tool_name=inv.tool_name,
+                    args=inv.args,
+                )
+            )
+            return RunStatus.WAITING_TOOL_RESULT
 
         await invocation.emit(
             ToolInvocationStartedDraft(
