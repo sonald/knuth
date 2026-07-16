@@ -51,15 +51,19 @@ class _Subscriber:
         return self._receive
 
     async def aclose(self) -> None:
-        await self._send.aclose()
-        await self._receive.aclose()
-
-    def close(self) -> None:
-        # Sync close of both ends. Called once the run ended and its final event
-        # was already delivered, so no handler is mid-iteration; this ends any
-        # idle ``async for`` cleanly and releases the streams.
+        # ``close_all`` may already have synchronously closed the producer.
+        # Synchronous close is idempotent and still guarantees the consumer
+        # endpoint is released when the SSE generator exits.
         self._send.close()
         self._receive.close()
+
+    def close(self) -> None:
+        # Close only the producer. The SSE task may still be draining buffered
+        # canonical events (notably approval.requested before invocation.ended).
+        # Closing its receive end from this task raises ClosedResourceError and
+        # can turn an ordinary WAITING_APPROVAL boundary into a spurious
+        # RUN_ERROR before the buffered approval reaches the browser.
+        self._send.close()
 
 
 class _Fanout:

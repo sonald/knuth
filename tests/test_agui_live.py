@@ -173,7 +173,7 @@ class LiveManagerTests(unittest.TestCase):
             manager = LiveRunManager(runtime, deadline_s=5.0)
             async with anyio.create_task_group() as tg:
                 manager.bind(tg)
-                live, _ = await manager.start_or_attach(
+                live, subscriber = await manager.start_or_attach(
                     "run_pause",
                     prompt="go",
                     build_factory=_factory(runtime, "go", "run_pause"),
@@ -182,6 +182,7 @@ class LiveManagerTests(unittest.TestCase):
                 requested = manager.request_pause("run_pause")
                 model.release.set()
                 await live.finished.wait()
+                await subscriber.aclose()
                 tg.cancel_scope.cancel()
             return requested, await runtime.status("run_pause")
 
@@ -211,6 +212,7 @@ class LiveManagerTests(unittest.TestCase):
                 # Now stop it explicitly.
                 await manager.interrupt("run_a")
                 await live.finished.wait()
+                await sub_b.aclose()
                 tg.cancel_scope.cancel()
             return await runtime.status("run_a")
 
@@ -223,7 +225,7 @@ class LiveManagerTests(unittest.TestCase):
             manager = LiveRunManager(runtime, deadline_s=5.0)
             async with anyio.create_task_group() as tg:
                 manager.bind(tg)
-                live, _ = await manager.start_or_attach(
+                live, subscriber = await manager.start_or_attach(
                     "run_b", prompt="go", build_factory=_factory(runtime, "go", "run_b")
                 )
                 raised = False
@@ -237,6 +239,7 @@ class LiveManagerTests(unittest.TestCase):
                     raised = True
                 await manager.interrupt("run_b")
                 await live.finished.wait()
+                await subscriber.aclose()
                 tg.cancel_scope.cancel()
             return raised
 
@@ -248,12 +251,13 @@ class LiveManagerTests(unittest.TestCase):
             manager = LiveRunManager(runtime, deadline_s=5.0)
             async with anyio.create_task_group() as tg:
                 manager.bind(tg)
-                live, _ = await manager.start_or_attach(
+                live, subscriber = await manager.start_or_attach(
                     "run_c", prompt="go", build_factory=_factory(runtime, "go", "run_c")
                 )
                 await anyio.sleep(0.02)
                 stopped = await manager.interrupt("run_c")
                 await live.finished.wait()
+                await subscriber.aclose()
                 tg.cancel_scope.cancel()
             return stopped, await runtime.status("run_c")
 
@@ -279,7 +283,7 @@ class LiveManagerTests(unittest.TestCase):
             manager = LiveRunManager(runtime, deadline_s=0.2)
             async with anyio.create_task_group() as tg:
                 manager.bind(tg)
-                live, _ = await manager.start_or_attach(
+                live, subscriber = await manager.start_or_attach(
                     "run_d", prompt="go", build_factory=_factory(runtime, "go", "run_d")
                 )
                 # Wait until the stuck tool is running.
@@ -287,6 +291,7 @@ class LiveManagerTests(unittest.TestCase):
                 await manager.interrupt("run_d")
                 # Tool ignores the signal; deadline force-cancels, then recovery.
                 await live.finished.wait()
+                await subscriber.aclose()
                 tg.cancel_scope.cancel()
             status = await runtime.status("run_d")
             inv = await runtime._services.ledger.get_invocation("c1")
@@ -304,12 +309,13 @@ class LiveManagerTests(unittest.TestCase):
             manager = LiveRunManager(runtime, deadline_s=0.2)
             async with anyio.create_task_group() as tg:
                 manager.bind(tg)
-                live, _ = await manager.start_or_attach(
+                live, subscriber = await manager.start_or_attach(
                     "run_e", prompt="go", build_factory=_factory(runtime, "go", "run_e")
                 )
                 await anyio.sleep(0.1)
                 await manager.interrupt("run_e")
                 await live.finished.wait()
+                await subscriber.aclose()
                 tg.cancel_scope.cancel()
             status = await runtime.status("run_e")
             c1 = await runtime._services.ledger.get_invocation("c1")
