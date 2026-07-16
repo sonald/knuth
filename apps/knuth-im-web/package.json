@@ -14,6 +14,7 @@
     "electron:build": "npm run sidecar:build && npm run typecheck && npm run build && ELECTRON_MIRROR=${ELECTRON_MIRROR:-https://npmmirror.com/mirrors/electron/} electron-builder --mac --publish never",
     "smoke:sidecar": "node scripts/smoke-sidecar.mjs",
     "smoke:sidecar-binary": "node scripts/smoke-sidecar-binary.mjs",
+    "smoke:workflow-binary": "node scripts/smoke-workflow-binary.mjs",
     "smoke:sidecar-real-env": "node scripts/smoke-sidecar-real-env.mjs",
     "smoke:settings": "node scripts/smoke-settings-store.mjs",
     "smoke:native-approval": "node scripts/smoke-native-approval.mjs"
