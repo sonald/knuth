@@ -6,6 +6,7 @@ import anyio
 
 from knuth.core.events import (
     InferenceContentDelta,
+    InferenceFailed,
     InferenceGenerationCompleted,
     InferenceGenerationStarted,
     InferenceReasoningCompleted,
@@ -86,6 +87,63 @@ class FakeLiteLLMModule:
 
 
 class LiteLLMInferenceClientTests(unittest.TestCase):
+    def test_invalid_tool_arguments_fail_inference_instead_of_becoming_empty(self) -> None:
+        async def collect(arguments: str):
+            completion = CapturingStreamCompletion(
+                [
+                    {
+                        "choices": [
+                            {
+                                "delta": {
+                                    "tool_calls": [
+                                        {
+                                            "index": 0,
+                                            "id": "call-1",
+                                            "function": {
+                                                "name": "read_file",
+                                                "arguments": arguments,
+                                            },
+                                        }
+                                    ]
+                                },
+                                "finish_reason": "tool_calls",
+                            }
+                        ]
+                    }
+                ]
+            )
+            client = LiteLLMInferenceClient(
+                model="test-model",
+                completion_fn=completion,
+            )
+            return [
+                event
+                async for event in client.stream(
+                    messages=[InferenceMessage(role=InferenceRole.USER, content="hi")],
+                    tools=[],
+                    config=InferenceConfig(run_id="run-1"),
+                )
+            ]
+
+        for arguments in ('{"path":', "[]", ""):
+            with self.subTest(arguments=arguments):
+                events = anyio.run(collect, arguments)
+                self.assertIsInstance(events[-1], InferenceFailed)
+                self.assertEqual(
+                    events[-1].error.code, "invalid_tool_arguments_json"
+                )
+                self.assertEqual(events[-1].error.details["tool_call_id"], "call-1")
+                self.assertEqual(len(events[-1].error.details["arguments_sha256"]), 64)
+                self.assertFalse(
+                    any(
+                        isinstance(
+                            event,
+                            InferenceToolCallCompleted | InferenceGenerationCompleted,
+                        )
+                        for event in events
+                    )
+                )
+
     def test_stream_normalizes_litellm_chunks_into_typed_inference_events(self) -> None:
         completion = CapturingStreamCompletion(
             [

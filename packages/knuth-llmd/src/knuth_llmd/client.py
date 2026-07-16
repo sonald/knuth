@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -11,8 +12,6 @@ from uuid import uuid4
 
 import anyio
 from pydantic import Field
-
-from knuth.core.interrupts import InterruptSignal
 
 from knuth.core.events import (
     InferenceAborted,
@@ -292,51 +291,56 @@ class StreamAccumulator:
                 self.content_parts.append(text)
                 events.append((InferenceContentDelta, {"delta": text}))
         for index in sorted(self.tool_calls):
-            current = self.tool_calls[index]
-            arguments_json = current["arguments_json"] or "{}"
-            try:
-                parsed = json.loads(arguments_json)
-            except json.JSONDecodeError:
-                parsed = {}
-            if not isinstance(parsed, Mapping):
-                parsed = {}
-            call = CoreToolCall(
-                tool_call_id=current["id"] or f"call_{index}",
-                name=current["name"],
-                arguments=dict(parsed),
-                arguments_json=arguments_json,
-                index=index,
-                raw=current["raw"],
-            )
+            call = self._tool_call(index)
             events.append((InferenceToolCallCompleted, {"tool_call": call}))
         return events
 
     def to_message(self) -> InferenceMessage:
         calls: list[CoreToolCall] = []
         for index in sorted(self.tool_calls):
-            current = self.tool_calls[index]
-            arguments_json = current["arguments_json"] or "{}"
-            try:
-                parsed = json.loads(arguments_json)
-            except json.JSONDecodeError:
-                parsed = {}
-            if not isinstance(parsed, Mapping):
-                parsed = {}
-            calls.append(
-                CoreToolCall(
-                    tool_call_id=current["id"] or f"call_{index}",
-                    name=current["name"],
-                    arguments=dict(parsed),
-                    arguments_json=arguments_json,
-                    index=index,
-                    raw=current["raw"],
-                )
-            )
+            calls.append(self._tool_call(index))
         return InferenceMessage(
             role=InferenceRole.ASSISTANT,
             content="".join(self.content_parts),
             tool_calls=calls,
         )
+
+    def _tool_call(self, index: int) -> CoreToolCall:
+        current = self.tool_calls[index]
+        arguments_json = current["arguments_json"]
+        try:
+            parsed = json.loads(arguments_json)
+        except json.JSONDecodeError as exc:
+            raise _InvalidToolArguments(index, current, "invalid JSON") from exc
+        if not isinstance(parsed, Mapping):
+            raise _InvalidToolArguments(index, current, "expected a JSON object")
+        return CoreToolCall(
+            tool_call_id=current["id"] or f"call_{index}",
+            name=current["name"],
+            arguments=dict(parsed),
+            arguments_json=arguments_json,
+            index=index,
+            raw=current["raw"],
+        )
+
+
+class _InvalidToolArguments(ValueError):
+    def __init__(self, index: int, call: Mapping[str, Any], reason: str) -> None:
+        arguments_json = str(call["arguments_json"])
+        tool_call_id = call["id"] or f"call_{index}"
+        tool_name = str(call["name"])
+        super().__init__(
+            f"invalid tool arguments for {tool_name or tool_call_id}: {reason}"
+        )
+        self.details = {
+            "tool_call_id": tool_call_id,
+            "tool_name": tool_name,
+            "tool_call_index": index,
+            "arguments_sha256": hashlib.sha256(
+                arguments_json.encode("utf-8")
+            ).hexdigest(),
+            "reason": reason,
+        }
 
 
 class LiteLLMInferenceClient:
@@ -440,13 +444,17 @@ class LiteLLMInferenceClient:
                 },
             )
         except Exception as exc:
+            invalid_arguments = isinstance(exc, _InvalidToolArguments)
             yield event(
                 InferenceFailed,
                 {
                     "error": ErrorInfo(
-                        code=exc.__class__.__name__,
+                        code="invalid_tool_arguments_json"
+                        if invalid_arguments
+                        else exc.__class__.__name__,
                         message=str(exc),
                         retryable=False,
+                        details=exc.details if invalid_arguments else {},
                     )
                 },
             )
