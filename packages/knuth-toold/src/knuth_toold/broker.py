@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from typing import Any, Protocol
 
 import anyio
@@ -22,6 +23,8 @@ from knuth.core.types import ErrorInfo, KnuthModel
 
 from knuth_toold.base import ToolRuntimeContext
 from knuth_toold.registry import ToolBinding, ToolCatalogSnapshot, ToolRegistry
+
+ToolNamesForRun = Callable[[str], frozenset[str] | None]
 
 
 def _audit_digest(label: str) -> str:
@@ -162,18 +165,30 @@ class ToolBroker:
         registry: ToolRegistry,
         policy_engine: PolicyEngine | None = None,
         artifact_sink_provider: ArtifactSinkProvider | None = None,
+        tool_names_for_run: ToolNamesForRun | None = None,
     ) -> None:
         self.registry = registry
         self.policy_engine = (
             policy_engine if policy_engine is not None else _AskUnknownPolicy()
         )
         self.artifact_sink_provider = artifact_sink_provider
+        self._tool_names_for_run = tool_names_for_run
 
     async def list_visible_tools(self, run_id: str) -> list[dict[str, Any]]:
         return (await self.catalog_snapshot(run_id)).specs()
 
     async def catalog_snapshot(self, run_id: str) -> ToolCatalogSnapshot:
-        return await self.registry.snapshot(run_id)
+        snapshot = await self.registry.snapshot(run_id)
+        allowed = self._allowed_tool_names(run_id)
+        if allowed is None:
+            return snapshot
+        return ToolCatalogSnapshot(
+            bindings=tuple(
+                binding
+                for binding in snapshot.bindings
+                if binding.manifest.name in allowed
+            )
+        )
 
     async def propose(
         self,
@@ -292,7 +307,10 @@ class ToolBroker:
             if invocation.binding_digest is not None
             else None
         )
-        if retained is not None:
+        allowed = self._allowed_tool_names(invocation.run_id)
+        if retained is not None and (
+            allowed is None or retained.manifest.name in allowed
+        ):
             return retained
         if binding is None:
             raise ToolBindingError(
@@ -301,6 +319,14 @@ class ToolBroker:
             )
         self._require_planned_binding(invocation, binding)
         return binding
+
+    def _allowed_tool_names(self, run_id: str) -> frozenset[str] | None:
+        if self._tool_names_for_run is None:
+            return None
+        names = self._tool_names_for_run(run_id)
+        if names is None:
+            return None
+        return frozenset(names)
 
     async def check_hard_denial(
         self,

@@ -29,7 +29,7 @@ from knuth.core.invocations import (
     ToolInvocationStatus,
     args_hash_for,
 )
-from knuth.core.runs import AgentRun
+from knuth.core.runs import AgentRun, child_run_id_for
 from knuth.core.runtime_events import (
     ApprovalRequestedDraft,
     ApprovalResolvedDraft,
@@ -151,7 +151,15 @@ class MessageProjectionCheckpointRecord:
 
 
 class RunLedger(Protocol):
-    async def create_run(self, query: str, run_id: str | None = None) -> AgentRun:
+    async def create_run(
+        self,
+        query: str,
+        run_id: str | None = None,
+        *,
+        parent_run_id: str | None = None,
+        parent_tool_call_id: str | None = None,
+        max_turns: int = 32,
+    ) -> AgentRun:
         ...
 
     async def apply(
@@ -558,6 +566,23 @@ def reduce_run_event(
     """
     if isinstance(draft, RunCreatedDraft):
         _require(view.run is None, f"run already exists: {run_id}")
+        has_parent_run = draft.parent_run_id is not None
+        has_parent_call = draft.parent_tool_call_id is not None
+        _require(
+            has_parent_run == has_parent_call,
+            "child run provenance requires both parent_run_id and parent_tool_call_id",
+        )
+        if has_parent_run:
+            assert draft.parent_run_id is not None
+            assert draft.parent_tool_call_id is not None
+            _require(
+                run_id
+                == child_run_id_for(
+                    draft.parent_run_id,
+                    draft.parent_tool_call_id,
+                ),
+                "run id does not match the deterministic child run id",
+            )
         return _Mutations(
             run=AgentRun(
                 id=run_id,
@@ -565,6 +590,9 @@ def reduce_run_event(
                 status=RunStatus.CREATED,
                 created_at=now,
                 updated_at=now,
+                max_turns=draft.max_turns,
+                parent_run_id=draft.parent_run_id,
+                parent_tool_call_id=draft.parent_tool_call_id,
                 last_seq=seq,
             )
         )
@@ -1320,9 +1348,25 @@ class _LedgerMixin[TxnT]:
         _validate_rewrite_draft_batch(redacted)
         return await self._transact_many(run_id, redacted)
 
-    async def create_run(self, query: str, run_id: str | None = None) -> AgentRun:
+    async def create_run(
+        self,
+        query: str,
+        run_id: str | None = None,
+        *,
+        parent_run_id: str | None = None,
+        parent_tool_call_id: str | None = None,
+        max_turns: int = 32,
+    ) -> AgentRun:
         run_id = run_id or f"run_{uuid4().hex}"
-        await self.apply(run_id, RunCreatedDraft(query=query))
+        await self.apply(
+            run_id,
+            RunCreatedDraft(
+                query=query,
+                parent_run_id=parent_run_id,
+                parent_tool_call_id=parent_tool_call_id,
+                max_turns=max_turns,
+            ),
+        )
         return await self.get_run(run_id)
 
     async def event_page(

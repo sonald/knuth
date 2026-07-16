@@ -12,6 +12,9 @@ Knuth IM 的 Next.js timeline UI 与 Electron 桌面壳。前端通过 `@ag-ui/c
 Electron 中的 pending approval 会同时进入系统原生对话框。主进程重新查询服务端脱敏
 preview 后以主进程私有 capability 证明 `native:user`，renderer 不能伪造 actor。关闭对话框
 不改变状态，解决审批与 resume 仍是两步，Web 卡片可并发处理同一个请求。
+pending `delegate` 由前端调用宿主 `/delegate`，不会在浏览器执行，也不会由浏览器提交 child
+结果。宿主从 child ledger 解决 parent tool result 后，前端才显式 resume parent；刷新或切换
+会话后同样从 `/tool-requests` 重试这个幂等流程。
 切回 `RUNNING` 会话时，前端先加载带 `lastSeq` 的 canonical history，再以 observation-only
 attach 补齐 cursor gap 并继续 live tail。慢连接溢出后自动用服务端返回的最后 durable cursor
 重连；旧 thread 的迟到 SSE/finally 由 generation 隔离，不能覆盖当前会话状态。

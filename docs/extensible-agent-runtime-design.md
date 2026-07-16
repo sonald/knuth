@@ -1006,6 +1006,7 @@ ledger 实现、middleware patch、projection writer、interrupt controller 等�
 | ADR-014 工具 binding 冻结 | 保持 | model request、planned call、proposal 与执行使用同一 binding digest |
 | ADR-015 宿主工具策略 | 保持 | trusted policy、Auto Mode、hard-deny recheck 与 approval actor 已落地 |
 | ADR-016 Durable event feed | 保持 | 固定 watermark、非阻塞 subscriber、显式 attach 与 cursor reconnect 已落地 |
+| ADR-017 前台 delegate | 保持 | child Run provenance、确定性 id、只读 catalog cap 与 host supervisor 已落地 |
 
 实施以下变化前应分别新增或修订 ADR：
 
@@ -1074,7 +1075,7 @@ ledger 实现、middleware patch、projection writer、interrupt controller 等�
 - AG-UI tool argument delta（已实现）；
 - `present_ui`（args 内 `schema_version: 1`，已实现）；
 - native approval adapter（已实现）；
-- foreground delegate child run。
+- foreground delegate child run（第一版一层只读 child，已实现）。
 
 不做：background subagent、WorkflowRun、StreamingToolProvider。
 

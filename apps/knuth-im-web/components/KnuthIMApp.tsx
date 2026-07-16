@@ -66,6 +66,7 @@ import {
   fetchPendingToolRequests,
   fetchThreads,
   resolveApproval,
+  resolveForegroundDelegate,
   stopRun,
   streamAgent,
   submitToolResult,
@@ -1427,49 +1428,71 @@ export function KnuthIMApp() {
           }),
         );
 
-        let submission: ToolResultInput;
+        let submission: ToolResultInput | null;
         let renderedResult: string;
         let executionFailed = false;
         try {
-          const result = await executeClientTool(request.toolName, request.args);
-          submission = {
-            runId: request.runId,
-            toolCallId: request.toolCallId,
-            outcome: "succeeded",
-            result,
-          };
-          renderedResult = renderContent(result);
+          if (request.toolName === "delegate") {
+            const result = await resolveForegroundDelegate(
+              agentConnection,
+              request,
+            );
+            if (result.status !== "resolved") {
+              throw new Error(
+                `Child run ${result.childRunId} is ${result.childStatus}; resolve it before retrying the delegate.`,
+              );
+            }
+            submission = null;
+            renderedResult = renderContent(result);
+          } else {
+            const result = await executeClientTool(request.toolName, request.args);
+            submission = {
+              runId: request.runId,
+              toolCallId: request.toolCallId,
+              outcome: "succeeded",
+              result,
+            };
+            renderedResult = renderContent(result);
+          }
         } catch (err) {
           executionFailed = true;
           renderedResult = err instanceof Error ? err.message : String(err);
-          submission = {
-            runId: request.runId,
-            toolCallId: request.toolCallId,
-            outcome: "failed",
-            error: renderedResult,
-          };
+          submission =
+            request.toolName === "delegate"
+              ? null
+              : {
+                  runId: request.runId,
+                  toolCallId: request.toolCallId,
+                  outcome: "failed",
+                  error: renderedResult,
+                };
         }
 
         // ponytail: one immediate retry; reopening the thread is the durable
         // retry path if the backend remains unavailable.
-        for (let attempt = 0; attempt < 2; attempt += 1) {
-          try {
-            await submitToolResult(agentConnection, submission);
-            break;
-          } catch (err) {
-            const pending = await fetchPendingToolRequests(
-              agentConnection,
-              request.threadId,
-            );
-            if (!pending.some((item) => clientToolKey(item) === key)) {
+        if (submission !== null) {
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            try {
+              await submitToolResult(agentConnection, submission);
               break;
-            }
-            if (attempt === 1) {
-              throw err;
+            } catch (err) {
+              const pending = await fetchPendingToolRequests(
+                agentConnection,
+                request.threadId,
+              );
+              if (!pending.some((item) => clientToolKey(item) === key)) {
+                break;
+              }
+              if (attempt === 1) {
+                throw err;
+              }
             }
           }
         }
 
+        if (executionFailed && request.toolName === "delegate") {
+          throw new Error(renderedResult);
+        }
         submittedClientToolsRef.current.add(key);
         if (!cancelled) {
           setTimelineItems((current) =>

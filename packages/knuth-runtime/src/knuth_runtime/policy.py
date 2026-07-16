@@ -272,6 +272,7 @@ def _default_rules() -> tuple[ToolPolicyRule, ...]:
     skills = "knuth_toold.skills.SkillToolProvider:skills"
     cli = "knuth_cli.tools.CliToolProvider:knuth-cli"
     agui_client = "knuth_agui.client_tools.AGUIClientToolProvider:agui-client"
+    delegate = "knuth_im.delegate.ForegroundDelegateToolProvider:knuth-delegate"
     return (
         ToolPolicyRule(
             builtin,
@@ -346,6 +347,14 @@ def _default_rules() -> tuple[ToolPolicyRule, ...]:
             ToolEffect.READ,
             ToolRisk.LOW,
             "present_ui only displays host-validated declarative UI and waits for input",
+        ),
+        ToolPolicyRule(
+            delegate,
+            "delegate",
+            ToolCallDecision.ALLOWED,
+            ToolEffect.READ,
+            ToolRisk.LOW,
+            "the host supervisor runs delegate as a bounded read-only child run",
         ),
     )
 

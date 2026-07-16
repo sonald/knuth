@@ -351,6 +351,7 @@ def create_app(
     auth_token: str | None = None,
     native_approval_token: str | None = None,
     client_tool_provider: AGUIClientToolProvider | None = None,
+    delegate_supervisor: Any | None = None,
     interrupt_deadline_s: float = 30.0,
 ) -> FastAPI:
     manager = LiveRunManager(runtime, deadline_s=interrupt_deadline_s)
@@ -678,6 +679,29 @@ def create_app(
         except LedgerError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return invocation.model_dump(mode="json", by_alias=True)
+
+    @app.post("/delegate")
+    async def delegate(request: Request) -> dict[str, Any]:
+        if delegate_supervisor is None:
+            raise HTTPException(
+                status_code=404,
+                detail="foreground delegate supervisor is not configured",
+            )
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="request body must be an object")
+        run_id = _run_id_from_control_body(body)
+        tool_call_id = _tool_call_id_from_body(body)
+        try:
+            return await delegate_supervisor.resolve(
+                run_id,
+                tool_call_id,
+                manager,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except LedgerError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.post("/approve")
     async def approve(request: Request) -> dict[str, Any]:

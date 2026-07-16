@@ -88,6 +88,9 @@ class RuntimeEventDraftBase(KnuthModel):
 class RunCreatedDraft(RuntimeEventDraftBase):
     type: Literal["run.created"] = "run.created"
     query: str
+    max_turns: int = Field(default=32, ge=1)
+    parent_run_id: str | None = None
+    parent_tool_call_id: str | None = None
 
 
 class UserMessageDraft(RuntimeEventDraftBase):

@@ -1,6 +1,25 @@
 from __future__ import annotations
 
+from uuid import NAMESPACE_URL, uuid5
+
+from pydantic import Field
+
 from knuth.core.types import KnuthModel, RunStatus
+
+
+_CHILD_RUN_PREFIX = "run_child_"
+
+
+def child_run_id_for(parent_run_id: str, parent_tool_call_id: str) -> str:
+    """Derive the one durable child id owned by a parent tool invocation."""
+    if not parent_run_id or not parent_tool_call_id:
+        raise ValueError("parent run id and parent tool call id are required")
+    identity = f"knuth://delegate/{parent_run_id}/{parent_tool_call_id}"
+    return f"{_CHILD_RUN_PREFIX}{uuid5(NAMESPACE_URL, identity).hex}"
+
+
+def is_child_run_id(run_id: str) -> bool:
+    return run_id.startswith(_CHILD_RUN_PREFIX)
 
 
 class AgentRun(KnuthModel):
@@ -11,7 +30,9 @@ class AgentRun(KnuthModel):
     status: RunStatus = RunStatus.CREATED
     created_at: str
     updated_at: str
-    max_turns: int = 32
+    max_turns: int = Field(default=32, ge=1)
+    parent_run_id: str | None = None
+    parent_tool_call_id: str | None = None
 
     # Projection cursor state (derived, rebuildable by refolding events).
     steps: int = 0
@@ -33,3 +54,11 @@ class Artifact(KnuthModel):
     kind: str
     sha256: str
     created_at: str
+
+
+__all__ = [
+    "AgentRun",
+    "Artifact",
+    "child_run_id_for",
+    "is_child_run_id",
+]

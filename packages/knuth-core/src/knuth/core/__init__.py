@@ -48,7 +48,7 @@ from knuth.core.messages import (
     UserImageInput,
     ext_for_image_media_type,
 )
-from knuth.core.runs import AgentRun, Artifact
+from knuth.core.runs import AgentRun, Artifact, child_run_id_for, is_child_run_id
 from knuth.core.skills import SkillInfo, SkillMetadata, SkillSource
 from knuth.core.tools import ToolResult, ToolResultStatus
 from knuth.core.types import ErrorInfo, EventDurability, KnuthModel, RunStatus
@@ -103,7 +103,9 @@ __all__ = [
     "approval_id_for",
     "args_hash_for",
     "build_command_catalog",
+    "child_run_id_for",
     "ledger_message_id",
+    "is_child_run_id",
     "parse_slash_invocation",
     "project_skill_commands",
     "render_skill_command_prompt",

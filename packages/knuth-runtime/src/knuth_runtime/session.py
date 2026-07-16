@@ -44,6 +44,9 @@ class RunSession:
         inference_config: InferenceConfig,
         prompt: str | None = None,
         run_id: str | None = None,
+        parent_run_id: str | None = None,
+        parent_tool_call_id: str | None = None,
+        max_turns: int = 32,
         listeners: Iterable[RuntimeEventListener] = (),
         runtime_options: InferenceRuntimeOptions | None = None,
         images: Iterable[UserImageInput] = (),
@@ -54,6 +57,9 @@ class RunSession:
         self._prompt = prompt
         self._images = tuple(images)
         self._run_id = run_id
+        self._parent_run_id = parent_run_id
+        self._parent_tool_call_id = parent_tool_call_id
+        self._max_turns = max_turns
         self._initial_listeners = tuple(listeners)
         self._runtime_options = runtime_options
         self._exit_stack: AsyncExitStack | None = None
@@ -183,7 +189,12 @@ class RunSession:
             images = await self._store_images(invocation.run_id)
             events = await invocation.emit_many(
                 [
-                    RunCreatedDraft(query=self._prompt),
+                    RunCreatedDraft(
+                        query=self._prompt,
+                        parent_run_id=self._parent_run_id,
+                        parent_tool_call_id=self._parent_tool_call_id,
+                        max_turns=self._max_turns,
+                    ),
                     UserMessageDraft(content=self._prompt, images=images),
                 ]
             )

@@ -132,6 +132,15 @@ first-writer-wins 处理，原生 adapter 对同一 approval 只展示一个系�
 `FilesystemArtifactStore`，observation 只保留摘要和可查询路径；artifact 不从 ledger
 复水回上下文。secret 在事件 append 和 artifact 写入前脱敏。
 
+前台 subagent 复用普通 child `Run` 与 external-result 工具协议。root 调用
+`delegate(prompt)` 后进入 `WAITING_TOOL_RESULT`；Knuth IM 宿主按
+`(parent_run_id, parent_tool_call_id)` 派生唯一 child id，通过既有 live manager 驱动 child，
+再从 child terminal event 重建确定性 observation 并提交到原 parent tool call。child
+`run.created` 持久化 parent provenance 与实际 `max_turns`，refold 后不丢失。第一版 child
+catalog 固定收窄为 `read_file/glob/grep/skill`，不包含 delegate、client tool 或写/执行工具，
+因此只支持一层只读前台委派。宿主不会隐式 resume parent；renderer 在 result 已落库后显式
+重开 parent stream。无本地 live session 的 `RUNNING` child 不自动接管。详见 ADR-017。
+
 ## CLI 与 IM
 
 TTY CLI 默认使用 `AsyncCLIWorkbench`。active invocation 期间的普通输入保存在 host
@@ -158,6 +167,8 @@ AG-UI host 固定提供 `present_ui` client tool。v1 参数只接受有界的�
 filesystem/network/shell 副作用。调用进入普通 `WAITING_TOOL_RESULT`，刷新或切回会话后从
 open batch 恢复；用户 action/form submit 作为原 `tool_call_id` 的结构化 external result
 提交，再显式 resume。
+pending `delegate` 也从同一 `/tool-requests` 投影恢复，但 renderer 不执行 child、更不能提交
+伪造结果；它只调用 `/delegate`，由宿主重新读取 durable parent invocation 并驱动 child。
 
 ## 明确未实现
 

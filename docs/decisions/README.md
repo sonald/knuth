@@ -20,5 +20,6 @@ ADR 只用于追溯原因，不是现行规范。
 | ADR-014 | Accepted | 模型轮次工具 binding 冻结 | 当前有效 |
 | ADR-015 | Accepted | 宿主工具策略、Auto Mode 与审批 actor | 当前有效 |
 | ADR-016 | Accepted | Durable 事件游标、非阻塞订阅与 live reattach | 当前有效 |
+| ADR-017 | Accepted | 前台 delegate 与 child Run | 当前有效 |
 
 ADR-001 未在仓库历史中出现，不补占位文件。

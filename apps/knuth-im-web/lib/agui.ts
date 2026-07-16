@@ -115,6 +115,19 @@ export type ToolResultInput = {
   error?: unknown;
 };
 
+export type ForegroundDelegateResult =
+  | {
+      status: "resolved";
+      childRunId: string;
+      childStatus: string;
+      outcome: "succeeded" | "failed";
+    }
+  | {
+      status: "blocked";
+      childRunId: string;
+      childStatus: string;
+    };
+
 function normalizeEndpoint(endpoint: AgentEndpoint): AgentConnection {
   if (typeof endpoint === "string") {
     return { baseUrl: endpoint, headers: {} };
@@ -252,6 +265,25 @@ export async function submitToolResult(
   if (!response.ok) {
     throw new Error(await response.text());
   }
+}
+
+export async function resolveForegroundDelegate(
+  endpoint: AgentEndpoint,
+  input: Pick<ClientToolRequest, "runId" | "toolCallId">,
+): Promise<ForegroundDelegateResult> {
+  const connection = normalizeEndpoint(endpoint);
+  const response = await fetch(`${connection.baseUrl}/delegate`, {
+    method: "POST",
+    headers: jsonHeaders(connection),
+    body: JSON.stringify({
+      runId: input.runId,
+      toolCallId: input.toolCallId,
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(await response.text());
+  }
+  return (await response.json()) as ForegroundDelegateResult;
 }
 
 export async function streamAgent(

@@ -11,6 +11,11 @@ from collections.abc import Sequence
 import uvicorn
 from knuth_agui import create_agui_client_tool_provider, create_app
 
+from knuth_im.delegate import (
+    ForegroundDelegateSupervisor,
+    ForegroundDelegateToolProvider,
+    foreground_delegate_tool_names,
+)
 from knuth_im.runtime_factory import build_runtime, load_dotenv
 
 
@@ -112,14 +117,18 @@ def main(argv: Sequence[str] | None = None) -> None:
     if config.workspace is not None:
         os.chdir(config.workspace)
     client_tool_provider = create_agui_client_tool_provider()
+    delegate_provider = ForegroundDelegateToolProvider()
+    runtime = build_runtime(
+        db_path=config.db_path,
+        tool_providers=[client_tool_provider, delegate_provider],
+        tool_names_for_run=foreground_delegate_tool_names,
+    )
     app = create_app(
-        build_runtime(
-            db_path=config.db_path,
-            tool_providers=[client_tool_provider],
-        ),
+        runtime,
         auth_token=config.auth_token,
         native_approval_token=config.native_approval_token,
         client_tool_provider=client_tool_provider,
+        delegate_supervisor=ForegroundDelegateSupervisor(runtime),
     )
     uvicorn.run(app, host=config.host, port=config.port)
 

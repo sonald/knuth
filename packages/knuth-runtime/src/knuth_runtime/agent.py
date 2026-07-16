@@ -33,7 +33,10 @@ from knuth.core.runtime_events import (
 from knuth.core.types import RunStatus
 from knuth_llmd import InferenceConfig
 from knuth_toold import ToolBroker, ToolProvider, ToolRegistry, create_default_registry
-from knuth_toold.broker import PolicyEngine as ToolPolicyEngine
+from knuth_toold.broker import (
+    PolicyEngine as ToolPolicyEngine,
+    ToolNamesForRun,
+)
 from knuth_toold.skills import SkillHotReloadService, SkillManager, SkillToolProvider
 
 from knuth_runtime.context import (
@@ -185,6 +188,9 @@ class AgentRuntime:
         prompt: str,
         *,
         run_id: str | None = None,
+        parent_run_id: str | None = None,
+        parent_tool_call_id: str | None = None,
+        max_turns: int = 32,
         listeners: Iterable[RuntimeEventListener] = (),
         images: Iterable[UserImageInput] = (),
     ) -> RunSession:
@@ -194,6 +200,9 @@ class AgentRuntime:
             inference_config=self._inference_config,
             prompt=prompt,
             run_id=run_id,
+            parent_run_id=parent_run_id,
+            parent_tool_call_id=parent_tool_call_id,
+            max_turns=max_turns,
             listeners=(*self._default_listeners, *listeners),
             images=images,
         )
@@ -740,6 +749,7 @@ def build_sqlite_runtime(
     skill_config: SkillRuntimeConfig | None = None,
     artifact_root: Path | str | None = None,
     policy_engine: ToolPolicyEngine | None = None,
+    tool_names_for_run: ToolNamesForRun | None = None,
 ) -> AgentRuntime:
     # Redaction is a v0 security floor (design §8): the ledger is append-only,
     # so secrets must be stripped before apply. Default on; pass a custom
@@ -770,6 +780,7 @@ def build_sqlite_runtime(
             policy_engine if policy_engine is not None else PolicyEngine()
         ),
         artifact_sink_provider=artifact_store,
+        tool_names_for_run=tool_names_for_run,
     )
     message_middleware_runner = MessageMiddlewareRunner(
         ledger,
@@ -825,6 +836,7 @@ def build_memory_runtime(
     skill_config: SkillRuntimeConfig | None = None,
     artifact_root: Path | str | None = None,
     policy_engine: ToolPolicyEngine | None = None,
+    tool_names_for_run: ToolNamesForRun | None = None,
 ) -> AgentRuntime:
     ledger = ledger or MemoryRunLedger()
     artifact_store = FilesystemArtifactStore(
@@ -849,11 +861,16 @@ def build_memory_runtime(
                 policy_engine if policy_engine is not None else PolicyEngine()
             ),
             artifact_sink_provider=artifact_store,
+            tool_names_for_run=tool_names_for_run,
         )
     else:
         if policy_engine is not None:
             raise ValueError(
                 "policy_engine cannot be supplied together with tool_broker"
+            )
+        if tool_names_for_run is not None:
+            raise ValueError(
+                "tool_names_for_run cannot be supplied together with tool_broker"
             )
         if tool_broker.artifact_sink_provider is None:
             tool_broker.artifact_sink_provider = artifact_store

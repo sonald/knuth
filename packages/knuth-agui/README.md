@@ -58,6 +58,12 @@ client tool 默认属于 unknown/untrusted binding，先产生 durable approval�
 `X-Knuth-Native-Approval-Token` 认证 `native:user`；request body 不能选择 actor。两者都只
 解决 durable approval，不隐式打开 `/agent`；相同决定重试返回首个结果，冲突决定返回 409。
 
+若 host 安装 foreground delegate supervisor，pending `delegate` 仍出现在
+`GET /threads/{threadId}/tool-requests`。客户端用 parent `runId + toolCallId` 调用
+`POST /delegate`；服务端忽略客户端提供的 prompt/child/result 字段，重新读取 ledger 后创建
+或附着唯一 child Run。响应 `resolved` 只表示 parent tool result 已落库，客户端仍需显式
+调用 `/agent` resume；`blocked` 表示 child 停在需要另行处理的 durable 控制点。
+
 ## `present_ui` v1
 
 参数固定为：
