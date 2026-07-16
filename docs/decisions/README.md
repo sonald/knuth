@@ -17,5 +17,6 @@ ADR 只用于追溯原因，不是现行规范。
 | ADR-011 | Accepted | MessageProjectionCheckpoint | 当前有效 |
 | ADR-012 | Accepted | AsyncCLIWorkbench 与交互命令 | 当前有效 |
 | ADR-013 | Accepted | AG-UI live invocation 与 SSE 生命周期 | 当前有效 |
+| ADR-014 | Accepted | 模型轮次工具 binding 冻结 | 当前有效 |
 
 ADR-001 未在仓库历史中出现，不补占位文件。

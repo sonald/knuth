@@ -72,8 +72,13 @@ observation 与 `run.paused` 也在同一事务；显式 crash recovery 同样�
 
 1. 从 ledger 加载当前 model-visible conversation；
 2. 聚合 `SystemSectionProvider`，生成每轮重算的 system preamble；
-3. 组装可见工具；
+3. 从 `ToolBroker` 取得本模型轮次不可变的 tool catalog snapshot；
 4. 生成 `ContextSnapshot` 后冻结本次请求输入。
+
+catalog snapshot 同时给出模型可见 spec 与每个工具的 binding digest。模型产生 tool call 后，
+digest 随 `tool.batch_planned` 持久化并进入 invocation 投影；proposal、external-result routing
+和本地执行都必须重新解析到同一 digest。binding 缺失或 revision/schema/provider identity
+变化时，run 在产生外部效果前进入 `PAUSED`，不会按同名工具回退到新实现。
 
 `MessageMiddleware` 不原地修改历史。它在明确 checkpoint 上生成 insert/replace patch，
 由 runner 编译成 append-only projection events。稳定前缀走 `SystemSectionProvider`；
@@ -81,8 +86,11 @@ observation 与 `run.paused` 也在同一事务；显式 crash recovery 同样�
 
 ## 工具、审批与 artifact
 
-`ToolProvider` 拥有工具集合，`ToolRegistry` 只注册 provider 并建立索引，`ToolBroker`
-负责提案与执行。风险策略和审批位于 runtime/policy 边界，不由工具实现路径围栏。
+`ToolProvider` 拥有工具集合，`ToolRegistry` 注册 provider 并构造内部
+`ToolCatalogSnapshot/ToolBinding`，`ToolBroker` 负责 binding 校验、提案与执行。provider 可提供
+稳定 `binding_revision`；未提供者使用进程内 volatile revision，因此进程内可以执行，跨进程
+恢复会 fail closed。内置、CLI、skill 与 AG-UI provider 提供稳定 revision，其中 skill digest
+包含实际正文。风险策略和审批位于 runtime/policy 边界，不由工具实现路径围栏。
 
 工具 observation 是必填的模型可见文本。大原始输出由工具写入独立
 `FilesystemArtifactStore`，observation 只保留摘要和可查询路径；artifact 不从 ledger

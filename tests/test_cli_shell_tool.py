@@ -25,6 +25,13 @@ def _invocation(args: dict, *, run_id: str = "run-1") -> ToolInvocation:
     )
 
 
+async def _execute(broker: ToolBroker, invocation: ToolInvocation):
+    catalog = await broker.catalog_snapshot(invocation.run_id)
+    binding = catalog.get(invocation.tool_name)
+    invocation = invocation.model_copy(update={"binding_digest": binding.digest})
+    return await broker.execute(invocation, binding)
+
+
 class _ToolSetProvider:
     name = "test"
 
@@ -48,7 +55,8 @@ class CliShellToolTests(unittest.TestCase):
             await registry.refresh()
             broker = ToolBroker(registry)
 
-            return await broker.execute(
+            return await _execute(
+                broker,
                 _invocation({"command": "printf 'hello<&>\\n'; printf 'warn\\n' >&2"})
             )
 
@@ -77,7 +85,8 @@ class CliShellToolTests(unittest.TestCase):
             )
             broker = ToolBroker(registry, artifact_sink_provider=store)
 
-            return await broker.execute(
+            return await _execute(
+                broker,
                 _invocation(
                     {"command": "printf 'abcdefghijklmnop'; printf 'qrstuvwxyz' >&2"},
                     run_id="run-big",
@@ -117,7 +126,8 @@ class CliShellToolTests(unittest.TestCase):
             )
             await registry.refresh()
             broker = ToolBroker(registry)
-            return await broker.execute(
+            return await _execute(
+                broker,
                 _invocation({"command": "printf 'abcdefghijklmnop'"})
             )
 
@@ -137,7 +147,8 @@ class CliShellToolTests(unittest.TestCase):
             await registry.refresh()
             broker = ToolBroker(registry)
 
-            return await broker.execute(
+            return await _execute(
+                broker,
                 _invocation({"command": "printf 'nope' >&2; exit 7"})
             )
 
@@ -172,7 +183,7 @@ class CliShellToolTests(unittest.TestCase):
                 args=args,
                 args_hash=args_hash_for(args),
             )
-            return await broker.execute(invocation)
+            return await _execute(broker, invocation)
 
         with tempfile.TemporaryDirectory() as temp_dir:
             result = anyio.run(scenario, Path(temp_dir) / "artifacts")

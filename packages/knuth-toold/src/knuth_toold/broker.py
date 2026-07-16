@@ -18,7 +18,15 @@ from knuth.core.tools import ToolExecutionResult, ToolResult
 from knuth.core.types import ErrorInfo, KnuthModel
 
 from knuth_toold.base import ToolManifest, ToolRuntimeContext
-from knuth_toold.registry import ToolRegistry
+from knuth_toold.registry import ToolBinding, ToolCatalogSnapshot, ToolRegistry
+
+
+class ToolBindingError(RuntimeError):
+    """A planned call no longer resolves to its model-request binding."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class PolicyDecision(KnuthModel):
@@ -78,36 +86,35 @@ class ToolBroker:
         self.artifact_sink_provider = artifact_sink_provider
 
     async def list_visible_tools(self, run_id: str) -> list[dict[str, Any]]:
-        await self.registry.refresh()
-        return [
-            manifest.to_func_spec()
-            for manifest in self.registry.list_visible_manifests()
-        ]
+        return (await self.catalog_snapshot(run_id)).specs()
+
+    async def catalog_snapshot(self, run_id: str) -> ToolCatalogSnapshot:
+        return await self.registry.snapshot(run_id)
 
     async def propose(
         self,
-        run_id: str,
-        tool_name: str,
-        args: dict[str, Any],
+        invocation: ToolInvocation,
     ) -> ToolProposal:
-        await self.registry.refresh()
+        snapshot = await self.catalog_snapshot(invocation.run_id)
         try:
-            manifest = self.registry.get_manifest(tool_name)
+            binding = snapshot.get(invocation.tool_name)
         except KeyError:
             return ToolProposal(
-                tool_name=tool_name,
+                tool_name=invocation.tool_name,
                 decision=ToolCallDecision.DENIED,
                 error=ErrorInfo(
                     code="tool_not_found",
-                    message=f"Tool not found: {tool_name}",
+                    message=f"Tool not found: {invocation.tool_name}",
                     retryable=False,
                 ),
             )
+        self._require_planned_binding(invocation, binding)
+        manifest = binding.manifest
         try:
-            validate(instance=args, schema=manifest.parameters)
+            validate(instance=invocation.args, schema=manifest.parameters)
         except ValidationError as exc:
             return ToolProposal(
-                tool_name=tool_name,
+                tool_name=invocation.tool_name,
                 decision=ToolCallDecision.DENIED,
                 effect=manifest.effect,
                 risk=manifest.risk,
@@ -118,12 +125,12 @@ class ToolBroker:
                 ),
             )
         decision = await self.policy_engine.evaluate_tool_call(
-            run_id=run_id,
+            run_id=invocation.run_id,
             manifest=manifest,
-            args=args,
+            args=invocation.args,
         )
         return ToolProposal(
-            tool_name=tool_name,
+            tool_name=invocation.tool_name,
             decision=decision.decision,
             effect=manifest.effect,
             risk=manifest.risk,
@@ -132,10 +139,23 @@ class ToolBroker:
             approval_reason=decision.approval_reason,
         )
 
-    async def awaits_external_result(self, invocation: ToolInvocation) -> bool:
-        await self.registry.refresh()
-        provider = self.registry.get_provider_for_tool(invocation.tool_name)
-        method = getattr(provider, "awaits_external_result", None)
+    async def resolve_binding(self, invocation: ToolInvocation) -> ToolBinding:
+        snapshot = await self.catalog_snapshot(invocation.run_id)
+        try:
+            binding = snapshot.get(invocation.tool_name)
+        except KeyError as exc:
+            raise ToolBindingError(
+                "tool_binding_unavailable",
+                f"Tool binding is no longer available: {invocation.tool_name}",
+            ) from exc
+        self._require_planned_binding(invocation, binding)
+        return binding
+
+    async def awaits_external_result(
+        self, invocation: ToolInvocation, binding: ToolBinding
+    ) -> bool:
+        self._require_planned_binding(invocation, binding)
+        method = getattr(binding.provider, "awaits_external_result", None)
         if method is None:
             return False
         return bool(await method(invocation))
@@ -143,6 +163,7 @@ class ToolBroker:
     async def execute(
         self,
         invocation: ToolInvocation,
+        binding: ToolBinding,
         signal: InterruptSignal | None = None,
     ) -> ToolExecutionResult:
         """Execute one approved tool call and report a cooperative outcome.
@@ -154,16 +175,9 @@ class ToolBroker:
         failure, so non-external tools fall back to ``interrupted`` while
         external-write/dangerous tools fall back to ``unknown``.
         """
-        await self.registry.refresh()
-        try:
-            manifest = self.registry.get_manifest(invocation.tool_name)
-        except KeyError:
-            return ToolExecutionResult.failed(
-                ToolResult.from_error(
-                    "tool_not_found", f"Tool not found: {invocation.tool_name}"
-                )
-            )
-        provider = self.registry.get_provider_for_tool(invocation.tool_name)
+        self._require_planned_binding(invocation, binding)
+        manifest = binding.manifest
+        provider = binding.provider
         try:
             artifact_sink = (
                 self.artifact_sink_provider.sink_for(
@@ -229,6 +243,21 @@ class ToolBroker:
                 ToolResult.from_error(exc.__class__.__name__, str(exc))
             )
         return self._normalize(raw)
+
+    @staticmethod
+    def _require_planned_binding(
+        invocation: ToolInvocation, binding: ToolBinding
+    ) -> None:
+        if invocation.binding_digest is None:
+            raise ToolBindingError(
+                "tool_binding_missing",
+                f"Tool call {invocation.tool_call_id} has no frozen binding digest",
+            )
+        if invocation.binding_digest != binding.digest:
+            raise ToolBindingError(
+                "tool_binding_changed",
+                f"Tool binding changed after planning: {invocation.tool_name}",
+            )
 
     @staticmethod
     def _normalize(raw: ToolResult | ToolExecutionResult) -> ToolExecutionResult:

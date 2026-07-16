@@ -60,6 +60,7 @@ class ToolInvocation(KnuthModel):
     tool_name: str
     args: dict[str, Any] = Field(default_factory=dict)
     args_hash: str
+    binding_digest: str | None = None
     status: ToolInvocationStatus = ToolInvocationStatus.PROPOSED
     effect: ToolEffect = ToolEffect.READ
     risk: ToolRisk = ToolRisk.LOW

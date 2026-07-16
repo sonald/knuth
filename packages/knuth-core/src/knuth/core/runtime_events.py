@@ -60,6 +60,7 @@ class PlannedToolCall(KnuthModel):
     name: str
     args: dict[str, Any] = Field(default_factory=dict)
     args_hash: str
+    binding_digest: str | None = None
 
 
 class InsertPosition(KnuthModel):

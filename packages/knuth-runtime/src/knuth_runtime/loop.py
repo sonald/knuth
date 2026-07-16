@@ -56,6 +56,7 @@ from knuth.core.runtime_events import (
 )
 from knuth.core.types import ErrorInfo, RunStatus
 from knuth_llmd import InferenceConfig, InferenceRuntimeOptions
+from knuth_toold.broker import ToolBindingError
 
 from knuth_runtime.context import RunContext
 from knuth_runtime.interrupts import shielded_ledger_writes
@@ -398,6 +399,7 @@ async def _run_step(
                             name=call.name,
                             args=call.arguments,
                             args_hash=args_hash_for(call.arguments),
+                            binding_digest=view.tool_binding_digests.get(call.name),
                         )
                         for call in tool_calls
                     ],
@@ -494,11 +496,18 @@ async def _drive_open_batch(
 
     # Propose: pure decision, safe to repeat after a crash.
     for inv in batch.by_status(ToolInvocationStatus.PROPOSED):
-        proposal = await services.tool_broker.propose(
-            run_id,
-            inv.tool_name,
-            inv.args,
-        )
+        try:
+            proposal = await services.tool_broker.propose(inv)
+        except ToolBindingError as exc:
+            await invocation.emit(
+                RunPausedDraft(
+                    reason=(
+                        f"{exc.code}: tool call {inv.tool_call_id} cannot be"
+                        " proposed against a changed binding"
+                    )
+                )
+            )
+            return RunStatus.PAUSED
         await invocation.emit(
             ToolProposedDraft(
                 tool_call_id=inv.tool_call_id,
@@ -586,7 +595,20 @@ async def _drive_open_batch(
         if await _pause_at_safe_point(invocation, "before_tool_execute"):
             return RunStatus.PAUSED
 
-        if await services.tool_broker.awaits_external_result(inv):
+        try:
+            binding = await services.tool_broker.resolve_binding(inv)
+        except ToolBindingError as exc:
+            await invocation.emit(
+                RunPausedDraft(
+                    reason=(
+                        f"{exc.code}: tool call {inv.tool_call_id} cannot execute"
+                        " until its original binding is restored"
+                    )
+                )
+            )
+            return RunStatus.PAUSED
+
+        if await services.tool_broker.awaits_external_result(inv, binding):
             await invocation.emit(
                 ToolInvocationAwaitingExternalResultDraft(
                     tool_call_id=inv.tool_call_id,
@@ -603,7 +625,9 @@ async def _drive_open_batch(
             )
         )
         result = await services.tool_broker.execute(
-            inv, signal=invocation.interrupt_signal
+            inv,
+            binding,
+            signal=invocation.interrupt_signal,
         )
 
         if result.outcome == ToolExecutionOutcome.UNKNOWN:

@@ -750,6 +750,7 @@ def _reduce_tool_batch_planned(
                 tool_name=call.name,
                 args=call.args,
                 args_hash=call.args_hash,
+                binding_digest=call.binding_digest,
                 status=ToolInvocationStatus.PROPOSED,
                 last_event_seq=ctx.seq,
             )

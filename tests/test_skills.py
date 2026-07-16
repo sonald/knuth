@@ -87,7 +87,7 @@ class SkillToolProviderTests(unittest.TestCase):
                 ["unknown frontmatter key: unexpected-key"],
             )
 
-    def test_manager_uses_root_priority_and_light_catalog_digest(self) -> None:
+    def test_manager_uses_root_priority_and_content_bound_catalog_digest(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             high = Path(temp_dir, "project")
             low = Path(temp_dir, "user")
@@ -150,7 +150,7 @@ class SkillToolProviderTests(unittest.TestCase):
             self.assertEqual(second.skills[0].info.source, SkillSource.PROJECT)
             self.assertEqual(second.skills[0].content, "Project body v2.")
             self.assertEqual(second.version, first.version + 1)
-            self.assertEqual(second.catalog_digest, first.catalog_digest)
+            self.assertNotEqual(second.catalog_digest, first.catalog_digest)
 
     def test_hot_reload_service_invalidates_manager_for_safe_point_refresh(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -211,7 +211,7 @@ class SkillToolProviderTests(unittest.TestCase):
 
             second = anyio.run(scenario)
 
-            self.assertEqual(second.catalog_digest, first.catalog_digest)
+            self.assertNotEqual(second.catalog_digest, first.catalog_digest)
             self.assertEqual(second.version, first.version + 1)
             self.assertEqual(second.skills[0].content, "Body v2.")
 

@@ -43,6 +43,10 @@ class AGUIClientToolProvider:
         with self._lock:
             return list(self._manifests.values())
 
+    def binding_revision(self, _run_id: str, tool_name: str) -> str:
+        with self._lock:
+            return _fingerprint(self._manifests[tool_name])
+
     async def call_tool(
         self, invocation: ToolInvocation, _ctx: ToolRuntimeContext
     ) -> ToolResult:

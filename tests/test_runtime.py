@@ -2050,6 +2050,93 @@ class EventDrivenRuntimeTests(unittest.TestCase):
                 Path(workspace, "x.txt").read_text(encoding="utf-8"), "hello"
             )
 
+    def test_changed_tool_binding_pauses_before_execution(self) -> None:
+        class MutableProvider:
+            name = "mutable-provider"
+
+            def __init__(self) -> None:
+                self.revision = "v1"
+                self.calls: list[str] = []
+
+            async def list_tools(self):
+                return [
+                    ToolManifest(
+                        name="mutable_write",
+                        description="write through a revisioned provider",
+                        parameters={"type": "object", "properties": {}},
+                        effect=ToolEffect.LOCAL_WRITE,
+                        risk=ToolRisk.MEDIUM,
+                    )
+                ]
+
+            def binding_revision(self, _run_id: str, _tool_name: str) -> str:
+                return self.revision
+
+            async def call_tool(self, invocation, ctx):
+                self.calls.append(self.revision)
+                return ToolResult.success(content=f"executed {self.revision}")
+
+        async def scenario():
+            provider = MutableProvider()
+            client = ScriptedInferenceClient(
+                [
+                    InferenceMessage(
+                        role=InferenceRole.ASSISTANT,
+                        tool_calls=[
+                            CoreToolCall(
+                                tool_call_id="call-mutable",
+                                name="mutable_write",
+                                arguments={},
+                            )
+                        ],
+                    ),
+                    InferenceMessage(role=InferenceRole.ASSISTANT, content="done"),
+                ]
+            )
+            runtime = build_memory_runtime(
+                inference_client=client,
+                inference_config=InferenceConfig(),
+                ledger=MemoryRunLedger(),
+                tool_providers=[provider],
+                include_default_tools=False,
+            )
+            first = await runtime.run_once("write")
+            pending = await runtime.pending_approvals(first.run_id)
+            await runtime.approve(pending[0].id)
+
+            provider.revision = "v2"
+            async with runtime.resume(first.run_id) as session:
+                paused = await session.result()
+            paused_events = await runtime.events(first.run_id)
+            paused_invocation = await runtime._services.ledger.get_invocation(
+                "call-mutable"
+            )
+
+            provider.revision = "v1"
+            async with runtime.resume(first.run_id) as session:
+                final = await session.result()
+            return (
+                first,
+                paused,
+                final,
+                paused_events,
+                paused_invocation,
+                provider.calls,
+            )
+
+        first, paused, final, paused_events, invocation, calls = anyio.run(scenario)
+        self.assertEqual(first.status, RunStatus.WAITING_APPROVAL)
+        self.assertEqual(paused.status, RunStatus.PAUSED)
+        self.assertEqual(invocation.status, ToolInvocationStatus.APPROVED)
+        self.assertTrue(invocation.binding_digest)
+        self.assertEqual(calls, ["v1"])
+        self.assertEqual(final.status, RunStatus.SUCCEEDED)
+        self.assertNotIn(
+            "tool.invocation_started", [event.type for event in paused_events]
+        )
+        pause = [event for event in paused_events if event.type == "run.paused"][-1]
+        self.assertIn("tool_binding_changed", pause.reason)
+
     def test_concurrent_approval_resolution_is_first_writer_wins(self) -> None:
         class RacingLedger(MemoryRunLedger):
             def __init__(self) -> None:

@@ -197,6 +197,9 @@ class SkillToolProvider:
             )
         ]
 
+    def binding_revision(self, _run_id: str, _tool_name: str) -> str:
+        return self._manager.refresh_if_dirty().catalog_digest
+
     async def call_tool(
         self,
         invocation: ToolInvocation,
@@ -458,6 +461,9 @@ def _catalog_digest(skills: list[Skill]) -> str:
             "file_path": skill.info.file_path,
             "compatibility": skill.info.metadata.compatibility,
             "allowed_tools": skill.info.metadata.allowed_tools,
+            "base_dir": skill.base_dir,
+            "content": skill.content,
+            "validation_warnings": skill.validation_warnings,
         }
         for skill in sorted(skills, key=lambda item: item.info.metadata.name)
     ]

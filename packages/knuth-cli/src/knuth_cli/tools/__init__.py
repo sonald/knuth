@@ -8,6 +8,7 @@ from knuth_toold.builtins import PythonTool, ReadFileTool, ShellTool, WriteFileT
 
 class CliToolProvider:
     name = "knuth-cli"
+    _BINDING_REVISION = "knuth-cli-tools:v1"
 
     def __init__(self) -> None:
         tools = (
@@ -19,6 +20,9 @@ class CliToolProvider:
 
     async def list_tools(self) -> list[ToolManifest]:
         return [tool.manifest for tool in self._tools.values()]
+
+    def binding_revision(self, _run_id: str, _tool_name: str) -> str:
+        return self._BINDING_REVISION
 
     async def call_tool(
         self,

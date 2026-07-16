@@ -219,6 +219,13 @@ def _broker(*tools) -> ToolBroker:
     return ToolBroker(registry, PolicyEngine())
 
 
+async def _execute(broker, invocation, *, signal=None):
+    catalog = await broker.catalog_snapshot(invocation.run_id)
+    binding = catalog.get(invocation.tool_name)
+    invocation = invocation.model_copy(update={"binding_digest": binding.digest})
+    return await broker.execute(invocation, binding, signal=signal)
+
+
 class BrokerOutcomeTests(unittest.TestCase):
     def test_long_tool_returns_interrupted_after_signal(self) -> None:
         async def scenario():
@@ -230,7 +237,8 @@ class BrokerOutcomeTests(unittest.TestCase):
             async with anyio.create_task_group() as tg:
 
                 async def run():
-                    result[0] = await broker.execute(
+                    result[0] = await _execute(
+                        broker,
                         _invocation("long"), signal=controller.signal
                     )
 
@@ -253,7 +261,8 @@ class BrokerOutcomeTests(unittest.TestCase):
             async with anyio.create_task_group() as tg:
 
                 async def run():
-                    result[0] = await broker.execute(
+                    result[0] = await _execute(
+                        broker,
                         _invocation("blocking"), signal=controller.signal
                     )
 
@@ -282,7 +291,8 @@ class BrokerOutcomeTests(unittest.TestCase):
 
                 async def run():
                     try:
-                        result[0] = await broker.execute(
+                        result[0] = await _execute(
+                            broker,
                             _invocation("danger"), signal=controller.signal
                         )
                     except anyio.get_cancelled_exc_class():
@@ -312,7 +322,8 @@ class BrokerOutcomeTests(unittest.TestCase):
             async with anyio.create_task_group() as tg:
 
                 async def run():
-                    result[0] = await broker.execute(
+                    result[0] = await _execute(
+                        broker,
                         _invocation("danger"), signal=controller.signal
                     )
 
@@ -334,7 +345,8 @@ class BrokerOutcomeTests(unittest.TestCase):
             async with anyio.create_task_group() as tg:
 
                 async def run():
-                    result[0] = await broker.execute(
+                    result[0] = await _execute(
+                        broker,
                         _invocation("reader"), signal=controller.signal
                     )
 

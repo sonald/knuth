@@ -35,6 +35,28 @@ def _invocation(name: str, args: dict, tool_call_id: str = "call-1") -> ToolInvo
     )
 
 
+async def _bound(broker: ToolBroker, invocation: ToolInvocation):
+    catalog = await broker.catalog_snapshot(invocation.run_id)
+    binding = catalog.get(invocation.tool_name)
+    invocation = invocation.model_copy(
+        update={"binding_digest": binding.digest}
+    )
+    return invocation, binding
+
+
+async def _execute(broker: ToolBroker, invocation: ToolInvocation):
+    invocation, binding = await _bound(broker, invocation)
+    return await broker.execute(invocation, binding)
+
+
+async def _propose(broker: ToolBroker, invocation: ToolInvocation):
+    try:
+        invocation, _ = await _bound(broker, invocation)
+    except KeyError:
+        pass
+    return await broker.propose(invocation)
+
+
 class _ToolSetProvider:
     name = "test"
 
@@ -84,14 +106,16 @@ class DefaultToolRegistryTests(unittest.TestCase):
 
             file_path = str(Path(workspace, "notes", "hello.txt"))
             write_result = anyio.run(
-                broker.execute,
+                _execute,
+                broker,
                 _invocation(
                     "write_file",
                     {"path": file_path, "content": "hello knuth"},
                 ),
             )
             read_result = anyio.run(
-                broker.execute,
+                _execute,
+                broker,
                 _invocation("read_file", {"path": file_path}),
             )
 
@@ -105,11 +129,13 @@ class DefaultToolRegistryTests(unittest.TestCase):
         anyio.run(registry.refresh)
 
         shell_result = anyio.run(
-            broker.execute,
+            _execute,
+            broker,
             _invocation("shell", {"command": "printf shell-ok"}),
         )
         python_result = anyio.run(
-            broker.execute,
+            _execute,
+            broker,
             _invocation("python", {"code": "print('python-ok')"}),
         )
 
@@ -125,9 +151,13 @@ class DefaultToolRegistryTests(unittest.TestCase):
         registry = create_default_registry()
         broker = ToolBroker(registry, PolicyEngine())
 
-        read = anyio.run(broker.propose, "run-1", "read_file", {"path": "x"})
+        read = anyio.run(
+            _propose, broker, _invocation("read_file", {"path": "x"})
+        )
         write = anyio.run(
-            broker.propose, "run-1", "write_file", {"path": "x", "content": "y"}
+            _propose,
+            broker,
+            _invocation("write_file", {"path": "x", "content": "y"}),
         )
 
         self.assertEqual(read.decision, ToolCallDecision.ALLOWED)
@@ -140,10 +170,14 @@ class DefaultToolRegistryTests(unittest.TestCase):
         broker = ToolBroker(registry, PolicyEngine())
 
         first = anyio.run(
-            broker.propose, "run-1", "write_file", {"path": "x", "content": "y"}
+            _propose,
+            broker,
+            _invocation("write_file", {"path": "x", "content": "y"}),
         )
         second = anyio.run(
-            broker.propose, "run-1", "write_file", {"path": "x", "content": "y"}
+            _propose,
+            broker,
+            _invocation("write_file", {"path": "x", "content": "y"}),
         )
 
         self.assertEqual(first.decision, second.decision)
@@ -153,7 +187,10 @@ class DefaultToolRegistryTests(unittest.TestCase):
         registry.add_provider(_DeferredToolSetProvider(_SleepyTool(name="client_side")))
         broker = ToolBroker(registry)
 
-        proposal = anyio.run(broker.propose, "run-1", "client_side", {})
+        invocation, binding = anyio.run(
+            _bound, broker, _invocation("client_side", {})
+        )
+        proposal = anyio.run(broker.propose, invocation)
 
         self.assertEqual(proposal.decision, ToolCallDecision.ALLOWED)
         self.assertFalse(hasattr(proposal, "execution_mode"))
@@ -161,7 +198,8 @@ class DefaultToolRegistryTests(unittest.TestCase):
         self.assertTrue(
             anyio.run(
                 broker.awaits_external_result,
-                _invocation("client_side", {}),
+                invocation,
+                binding,
             )
         )
 
@@ -172,7 +210,8 @@ class DefaultToolRegistryTests(unittest.TestCase):
             anyio.run(registry.refresh)
 
             result = anyio.run(
-                broker.execute,
+                _execute,
+                broker,
                 _invocation(
                     "read_file", {"path": str(Path(workspace, "missing.txt"))}
                 ),
@@ -185,7 +224,9 @@ class DefaultToolRegistryTests(unittest.TestCase):
         registry = create_default_registry()
         broker = ToolBroker(registry)
 
-        proposal = anyio.run(broker.propose, "run-1", "read_file", {})
+        proposal = anyio.run(
+            _propose, broker, _invocation("read_file", {})
+        )
 
         self.assertEqual(proposal.decision, ToolCallDecision.DENIED)
         self.assertEqual(proposal.error.code, "invalid_tool_arguments")
@@ -194,7 +235,7 @@ class DefaultToolRegistryTests(unittest.TestCase):
         registry = create_default_registry()
         broker = ToolBroker(registry)
 
-        proposal = anyio.run(broker.propose, "run-1", "nope", {})
+        proposal = anyio.run(_propose, broker, _invocation("nope", {}))
 
         self.assertEqual(proposal.decision, ToolCallDecision.DENIED)
         self.assertEqual(proposal.error.code, "tool_not_found")
@@ -225,7 +266,7 @@ class TimeoutTests(unittest.TestCase):
         broker = ToolBroker(registry)
         anyio.run(registry.refresh)
 
-        result = anyio.run(broker.execute, _invocation("sleepy", {}))
+        result = anyio.run(_execute, broker, _invocation("sleepy", {}))
 
         self.assertEqual(result.outcome, ToolExecutionOutcome.FAILED)
         self.assertEqual(result.result.error.code, "tool_timeout")

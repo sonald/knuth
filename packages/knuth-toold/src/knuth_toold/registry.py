@@ -1,9 +1,45 @@
 from __future__ import annotations
 
+import hashlib
+import json
+from dataclasses import dataclass
 from importlib.metadata import entry_points
+from uuid import uuid4
 
 from knuth_toold.base import ToolManifest
 from knuth_toold.providers import ToolProvider
+
+
+@dataclass(frozen=True)
+class ToolBinding:
+    """One model-visible spec bound to one exact provider revision."""
+
+    manifest: ToolManifest
+    provider: ToolProvider
+    provider_identity: str
+    provider_revision: str
+    digest: str
+
+
+@dataclass(frozen=True)
+class ToolCatalogSnapshot:
+    """Immutable catalog used by one model request."""
+
+    bindings: tuple[ToolBinding, ...]
+
+    def get(self, name: str) -> ToolBinding:
+        for binding in self.bindings:
+            if binding.manifest.name == name:
+                return binding
+        raise KeyError(name)
+
+    def specs(self) -> list[dict]:
+        return [binding.manifest.to_func_spec() for binding in self.bindings]
+
+    def digests(self) -> dict[str, str]:
+        return {
+            binding.manifest.name: binding.digest for binding in self.bindings
+        }
 
 
 class ToolRegistry:
@@ -14,6 +50,7 @@ class ToolRegistry:
     ) -> None:
         self._providers: dict[str, ToolProvider] = {}
         self._manifest_index: dict[str, tuple[ToolManifest, str]] = {}
+        self._provider_nonces: dict[str, str] = {}
         # Entry-point plugins execute third-party code in-process; they stay
         # off unless the host explicitly opted in (--enable-plugins).
         self._enable_entry_point_discovery = enable_entry_point_discovery
@@ -23,14 +60,22 @@ class ToolRegistry:
         if provider.name in self._providers:
             raise ValueError(f"Tool provider already registered: {provider.name}")
         self._providers[provider.name] = provider
+        self._provider_nonces[provider.name] = uuid4().hex
         self._manifest_index.clear()
 
-    async def refresh(self) -> None:
+    async def snapshot(self, run_id: str) -> ToolCatalogSnapshot:
         if self._enable_entry_point_discovery and not self._entry_points_discovered:
             self._discover_entry_points()
         self._manifest_index.clear()
+        bindings: list[ToolBinding] = []
         for provider_name, provider in self._providers.items():
-            for manifest in await provider.list_tools():
+            scoped_list = getattr(provider, "list_tools_for_run", None)
+            manifests = (
+                await scoped_list(run_id)
+                if scoped_list is not None
+                else await provider.list_tools()
+            )
+            for manifest in manifests:
                 if manifest.name in self._manifest_index:
                     _, existing_provider = self._manifest_index[manifest.name]
                     raise ValueError(
@@ -38,10 +83,44 @@ class ToolRegistry:
                         f"{manifest.name} from provider {provider_name} "
                         f"conflicts with provider {existing_provider}"
                     )
+                frozen_manifest = manifest.model_copy(
+                    update={"provider": provider_name}
+                )
                 self._manifest_index[manifest.name] = (
-                    manifest.model_copy(update={"provider": provider_name}),
+                    frozen_manifest,
                     provider_name,
                 )
+                identity = (
+                    f"{provider.__class__.__module__}."
+                    f"{provider.__class__.__qualname__}:{provider_name}"
+                )
+                revision_fn = getattr(provider, "binding_revision", None)
+                revision = (
+                    revision_fn(run_id, frozen_manifest.name)
+                    if revision_fn is not None
+                    else f"volatile:{self._provider_nonces[provider_name]}"
+                )
+                if not isinstance(revision, str) or not revision:
+                    raise ValueError(
+                        f"Tool provider {provider_name} returned an invalid binding revision"
+                    )
+                bindings.append(
+                    ToolBinding(
+                        manifest=frozen_manifest,
+                        provider=provider,
+                        provider_identity=identity,
+                        provider_revision=revision,
+                        digest=_binding_digest(
+                            frozen_manifest,
+                            provider_identity=identity,
+                            provider_revision=revision,
+                        ),
+                    )
+                )
+        return ToolCatalogSnapshot(bindings=tuple(bindings))
+
+    async def refresh(self, run_id: str = "registry") -> None:
+        await self.snapshot(run_id)
 
     def get_manifest(self, name: str) -> ToolManifest:
         return self._manifest_index[name][0]
@@ -57,3 +136,23 @@ class ToolRegistry:
             factory = entry_point.load()
             self.add_provider(factory())
         self._entry_points_discovered = True
+
+
+def _binding_digest(
+    manifest: ToolManifest,
+    *,
+    provider_identity: str,
+    provider_revision: str,
+) -> str:
+    payload = {
+        "manifest": manifest.model_dump(mode="json", exclude={"provider"}),
+        "provider_identity": provider_identity,
+        "provider_revision": provider_revision,
+    }
+    encoded = json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()

@@ -24,6 +24,13 @@ def _invocation(name: str, args: dict) -> ToolInvocation:
     )
 
 
+async def _execute(broker: ToolBroker, invocation: ToolInvocation):
+    catalog = await broker.catalog_snapshot(invocation.run_id)
+    binding = catalog.get(invocation.tool_name)
+    invocation = invocation.model_copy(update={"binding_digest": binding.digest})
+    return await broker.execute(invocation, binding)
+
+
 class _ToolSetProvider:
     name = "test"
 
@@ -75,7 +82,8 @@ class CliReadFileToolTests(unittest.TestCase):
             await registry.refresh()
             broker = ToolBroker(registry)
 
-            return await broker.execute(
+            return await _execute(
+                broker,
                 _invocation(
                     "read_file", {"path": str(file_path), "offset": 1, "limit": 2}
                 )
@@ -135,7 +143,8 @@ class CliEditFileToolTests(unittest.TestCase):
             await registry.refresh()
             broker = ToolBroker(registry)
 
-            failed = await broker.execute(
+            failed = await _execute(
+                broker,
                 _invocation(
                     "edit_file",
                     {
@@ -145,7 +154,8 @@ class CliEditFileToolTests(unittest.TestCase):
                     },
                 )
             )
-            succeeded = await broker.execute(
+            succeeded = await _execute(
+                broker,
                 _invocation(
                     "edit_file",
                     {

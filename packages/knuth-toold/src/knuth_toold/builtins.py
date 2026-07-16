@@ -429,6 +429,7 @@ class PythonTool(_SubprocessTool):
 
 class BuiltinToolProvider:
     name = "builtin"
+    _BINDING_REVISION = "builtin-tools:v1"
 
     def __init__(self) -> None:
         tools = (
@@ -441,6 +442,9 @@ class BuiltinToolProvider:
 
     async def list_tools(self) -> list[ToolManifest]:
         return [tool.manifest for tool in self._tools.values()]
+
+    def binding_revision(self, _run_id: str, _tool_name: str) -> str:
+        return self._BINDING_REVISION
 
     async def call_tool(
         self,

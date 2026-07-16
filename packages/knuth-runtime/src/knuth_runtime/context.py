@@ -54,6 +54,7 @@ class ContextView(KnuthModel):
     run_id: str
     messages: list[InferenceMessage]
     tools: list[dict[str, Any]]
+    tool_binding_digests: dict[str, str] = Field(default_factory=dict)
     snapshot: ContextSnapshot | None = None
     diagnostics: dict[str, Any] = Field(default_factory=dict)
 
@@ -290,8 +291,13 @@ class ContextBuilder:
         return assemble_preamble(sections)
 
     async def _tool_filter(self, ctx: RunContext, view: ContextView) -> ContextView:
-        tools = await self.tool_broker.list_visible_tools(ctx.run_id)
-        return view.model_copy(update={"tools": tools})
+        catalog = await self.tool_broker.catalog_snapshot(ctx.run_id)
+        return view.model_copy(
+            update={
+                "tools": catalog.specs(),
+                "tool_binding_digests": catalog.digests(),
+            }
+        )
 
     def _freeze(self, view: ContextView, model_config_fingerprint: str) -> ContextView:
         preamble = ""
