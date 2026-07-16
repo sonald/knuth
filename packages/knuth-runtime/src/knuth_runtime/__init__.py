@@ -23,6 +23,7 @@ from knuth_runtime.context import (
     SystemSectionProvider,
 )
 from knuth_runtime.ledger import (
+    EventPage,
     EventRedactor,
     LedgerError,
     MemoryRunLedger,
@@ -82,6 +83,7 @@ __all__ = [
     "DEFAULT_DEBUG_SINK_DIR",
     "DEFAULT_SECRET_PATTERNS",
     "DebugEventSink",
+    "EventPage",
     "EventRedactor",
     "FilesystemArtifactStore",
     "HardDenyChecker",

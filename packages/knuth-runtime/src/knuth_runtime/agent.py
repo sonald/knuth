@@ -9,7 +9,6 @@ from typing import Literal
 
 from knuth.core.events import (
     InferenceGenerationCompleted,
-    RuntimeEvent,
 )
 from knuth.core.invocations import (
     Approval,
@@ -43,6 +42,7 @@ from knuth_runtime.context import (
 )
 from knuth_runtime.artifacts import FilesystemArtifactStore
 from knuth_runtime.ledger import (
+    EventPage,
     EventRedactor,
     LedgerError,
     MemoryRunLedger,
@@ -451,8 +451,20 @@ class AgentRuntime:
     async def runs(self, limit: int = 20) -> list[AgentRun]:
         return await self._services.ledger.list_runs(limit)
 
-    async def events(self, run_id: str) -> list[RuntimeEvent]:
-        return await self._services.ledger.list_events(run_id)
+    async def events(
+        self,
+        run_id: str,
+        *,
+        after_seq: int = 0,
+        through_seq: int | None = None,
+        limit: int = 200,
+    ) -> EventPage:
+        return await self._services.ledger.event_page(
+            run_id,
+            after_seq=after_seq,
+            through_seq=through_seq,
+            limit=limit,
+        )
 
     async def read_artifact(
         self, run_id: str, artifact_id: str

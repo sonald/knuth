@@ -35,7 +35,6 @@ from knuth.core.runtime_events import (
     ApprovalResolvedDraft,
     CheckpointTapeMessage,
     ConversationNoticeDraft,
-    MessageProjectionCheckpoint,
     MessageProjectionCheckpointDraft,
     MessageRewriteAnchor,
     MessageRewriteAnchorDraft,
@@ -109,6 +108,34 @@ class RefoldStats:
 
 
 @dataclass(frozen=True)
+class EventPage:
+    """A stable page over one run's durable event stream.
+
+    ``through_seq`` is the watermark captured by the first page. Callers must
+    pass it back unchanged while paging so a live run cannot make history
+    replay chase a moving tail. The sequence methods preserve the existing
+    ergonomic ``for event in await runtime.events(...)`` read path while the
+    cursor metadata remains explicit.
+    """
+
+    events: tuple[StoredRuntimeEvent, ...]
+    last_seq: int
+    has_more: bool
+    through_seq: int
+
+    def __iter__(self):
+        return iter(self.events)
+
+    def __len__(self) -> int:
+        return len(self.events)
+
+    def __getitem__(
+        self, index: int | slice
+    ) -> StoredRuntimeEvent | tuple[StoredRuntimeEvent, ...]:
+        return self.events[index]
+
+
+@dataclass(frozen=True)
 class MessageProjectionCheckpointRecord:
     """Narrow read view returned by the projection-checkpoint query.
 
@@ -146,8 +173,23 @@ class RunLedger(Protocol):
         ...
 
     async def list_events(
-        self, run_id: str, after_seq: int | None = None
+        self,
+        run_id: str,
+        after_seq: int | None = None,
+        *,
+        through_seq: int | None = None,
+        limit: int | None = None,
     ) -> list[StoredRuntimeEvent]:
+        ...
+
+    async def event_page(
+        self,
+        run_id: str,
+        *,
+        after_seq: int = 0,
+        through_seq: int | None = None,
+        limit: int = 200,
+    ) -> EventPage:
         ...
 
     async def list_message_projection_events(
@@ -1283,6 +1325,47 @@ class _LedgerMixin[TxnT]:
         await self.apply(run_id, RunCreatedDraft(query=query))
         return await self.get_run(run_id)
 
+    async def event_page(
+        self,
+        run_id: str,
+        *,
+        after_seq: int = 0,
+        through_seq: int | None = None,
+        limit: int = 200,
+    ) -> EventPage:
+        """Read one bounded page from a fixed durable-event watermark."""
+        if after_seq < 0:
+            raise ValueError("after_seq must be non-negative")
+        if limit < 1 or limit > 1000:
+            raise ValueError("limit must be between 1 and 1000")
+
+        run = await self.get_run(run_id)
+        watermark = run.last_seq if through_seq is None else through_seq
+        if watermark < 0:
+            raise ValueError("through_seq must be non-negative")
+        if watermark > run.last_seq:
+            raise ValueError(
+                f"through_seq {watermark} is beyond current last_seq {run.last_seq}"
+            )
+        if after_seq > watermark:
+            raise ValueError("after_seq must not exceed through_seq")
+
+        window = await self.list_events(
+            run_id,
+            after_seq=after_seq,
+            through_seq=watermark,
+            limit=limit + 1,
+        )
+        has_more = len(window) > limit
+        page_events = tuple(window[:limit])
+        last_seq = page_events[-1].seq if page_events else after_seq
+        return EventPage(
+            events=page_events,
+            last_seq=last_seq,
+            has_more=has_more,
+            through_seq=watermark,
+        )
+
     def _redact(self, draft: DurableRuntimeEventDraft) -> DurableRuntimeEventDraft:
         if self._redactor is None:
             return draft
@@ -1506,12 +1589,24 @@ class MemoryRunLedger(_LedgerMixin[None]):
         return runs[:limit]
 
     async def list_events(
-        self, run_id: str, after_seq: int | None = None
+        self,
+        run_id: str,
+        after_seq: int | None = None,
+        *,
+        through_seq: int | None = None,
+        limit: int | None = None,
     ) -> list[StoredRuntimeEvent]:
         events = self._events.get(run_id, [])
-        if after_seq is None:
-            return list(events)
-        return [event for event in events if event.seq > after_seq]
+        out: list[StoredRuntimeEvent] = []
+        for event in events:
+            if after_seq is not None and event.seq <= after_seq:
+                continue
+            if through_seq is not None and event.seq > through_seq:
+                break
+            out.append(event)
+            if limit is not None and len(out) >= limit:
+                break
+        return out
 
     async def list_message_projection_events(
         self,
@@ -1900,14 +1995,25 @@ class SQLiteRunLedger(_LedgerMixin[sqlite3.Connection]):
 
     @_threaded
     def list_events(
-        self, run_id: str, after_seq: int | None = None
+        self,
+        run_id: str,
+        after_seq: int | None = None,
+        *,
+        through_seq: int | None = None,
+        limit: int | None = None,
     ) -> list[StoredRuntimeEvent]:
         sql = "select event_json from events where run_id = ?"
         params: tuple[SQLiteParam, ...] = (run_id,)
         if after_seq is not None:
             sql += " and seq > ?"
             params += (after_seq,)
+        if through_seq is not None:
+            sql += " and seq <= ?"
+            params += (through_seq,)
         sql += " order by seq"
+        if limit is not None:
+            sql += " limit ?"
+            params += (limit,)
         with self._connect() as conn:
             rows = conn.execute(sql, params).fetchall()
         return [parse_stored_runtime_event_json(row[0]) for row in rows]
