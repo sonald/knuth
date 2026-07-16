@@ -216,6 +216,10 @@ CLI / IM 默认会注册这些工具：
 
 路径按普通 OS 语义处理：绝对路径就是绝对路径，相对路径相对于当前进程工作目录。访问控制放在 policy 层，而不是工具里偷偷改路径。
 
+当前只有 `rlm_query` 参与 pure tool cache。cache key 同时绑定工具 revision、参数、run、
+artifact SHA-256 和 policy digest；命中仍会产生普通 durable tool completion。删除或损坏
+cache 只会造成 miss，不影响历史恢复，也不用于缓存写操作。
+
 ## Web / AG-UI / IM
 
 `knuth-agui` 是协议适配层。它接收一个已经构造好的 `AgentRuntime`，把 runtime events 翻译成 AG-UI 事件，通过 FastAPI / SSE 给前端使用。它不负责选模型、选工具或写 prompt。

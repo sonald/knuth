@@ -19,10 +19,18 @@ from knuth.core.invocations import (
     ToolInvocation,
     ToolRisk,
 )
-from knuth.core.tools import ToolExecutionResult, ToolResult
+from knuth.core.tools import (
+    ToolExecutionOutcome,
+    ToolExecutionResult,
+    ToolResult,
+)
 from knuth.core.types import ErrorInfo, KnuthModel
 
 from knuth_toold.base import ToolRuntimeContext
+from knuth_toold.cache import (
+    ToolCacheDescriptor,
+    ToolResultCache,
+)
 from knuth_toold.registry import ToolBinding, ToolCatalogSnapshot, ToolRegistry
 
 ToolNamesForRun = Callable[
@@ -170,6 +178,7 @@ class ToolBroker:
         policy_engine: PolicyEngine | None = None,
         artifact_sink_provider: ArtifactSinkProvider | None = None,
         tool_names_for_run: ToolNamesForRun | None = None,
+        result_cache: ToolResultCache | None = None,
     ) -> None:
         self.registry = registry
         self.policy_engine = (
@@ -177,6 +186,7 @@ class ToolBroker:
         )
         self.artifact_sink_provider = artifact_sink_provider
         self._tool_names_for_run = tool_names_for_run
+        self.result_cache = result_cache
 
     async def list_visible_tools(self, run_id: str) -> list[dict[str, Any]]:
         return (await self.catalog_snapshot(run_id)).specs()
@@ -395,6 +405,18 @@ class ToolBroker:
         self._require_planned_binding(invocation, binding)
         manifest = binding.manifest
         provider = binding.provider
+        cache_key = await self._cache_key(invocation, binding)
+        if cache_key is not None and self.result_cache is not None:
+            try:
+                cached = await self.result_cache.get(cache_key)
+            except Exception:
+                cached = None
+            if cached is not None and self._cacheable_result(cached):
+                return ToolExecutionResult(
+                    outcome=ToolExecutionOutcome.SUCCEEDED,
+                    result=cached,
+                    tool_status="cache_hit",
+                )
         try:
             artifact_sink = (
                 self.artifact_sink_provider.sink_for(
@@ -461,7 +483,75 @@ class ToolBroker:
             return ToolExecutionResult.failed(
                 ToolResult.from_error(exc.__class__.__name__, str(exc))
             )
-        return self._normalize(raw)
+        normalized = self._normalize(raw)
+        if (
+            cache_key is not None
+            and self.result_cache is not None
+            and normalized.outcome == ToolExecutionOutcome.SUCCEEDED
+            and normalized.result is not None
+            and self._cacheable_result(normalized.result)
+        ):
+            try:
+                await self.result_cache.put(cache_key, normalized.result)
+            except Exception:
+                pass
+        return normalized
+
+    async def _cache_key(
+        self,
+        invocation: ToolInvocation,
+        binding: ToolBinding,
+    ) -> str | None:
+        if (
+            self.result_cache is None
+            or not binding.manifest.cacheable
+            or invocation.effect != ToolEffect.PURE
+            or binding.manifest.effect != ToolEffect.PURE
+            or not invocation.policy_digest
+        ):
+            return None
+        method = getattr(binding.provider, "cache_descriptor", None)
+        if method is None:
+            return None
+        try:
+            descriptor = method(invocation)
+            if inspect.isawaitable(descriptor):
+                descriptor = await descriptor
+        except Exception:
+            return None
+        if not isinstance(descriptor, ToolCacheDescriptor):
+            return None
+        try:
+            encoded = json.dumps(
+                {
+                    "version": 1,
+                    "binding_digest": binding.digest,
+                    "args": invocation.args,
+                    "scope": descriptor.scope,
+                    "dependency_fingerprint": descriptor.dependency_fingerprint,
+                    "policy_digest": invocation.policy_digest,
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        except (TypeError, ValueError):
+            return None
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _cacheable_result(result: ToolResult) -> bool:
+        if (
+            not result.ok
+            or result.error is not None
+            or result.artifacts
+            or result.data is not None
+        ):
+            return False
+        try:
+            return len(result.model_dump_json().encode("utf-8")) <= 64 * 1024
+        except (TypeError, ValueError):
+            return False
 
     @staticmethod
     def _require_planned_binding(

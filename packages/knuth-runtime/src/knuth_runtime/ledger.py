@@ -874,6 +874,7 @@ def _reduce_tool_proposed(ctx: _ReduceContext, draft: ToolProposedDraft) -> _Mut
         "status": status_by_decision[draft.decision],
         "effect": draft.effect,
         "risk": draft.risk,
+        "policy_digest": draft.policy_digest,
         "last_event_seq": ctx.seq,
     }
     if draft.decision == ToolCallDecision.DENIED:

@@ -77,7 +77,7 @@
 
 ### 2.2 设计启动时的主要问题
 
-下表是方案立项时的基线；Phase 1～3 已解决的条目以对应 Accepted ADR 和当前实现为准，
+下表是方案立项时的基线；Phase 1～5 已解决的条目以对应 Accepted ADR 和当前实现为准，
 不是仍然存在的缺陷清单。
 
 | 优先级 | 问题 | 当前位置 | 后果 |
@@ -849,10 +849,10 @@ RLM 复用 ArtifactStore、sandbox 和 child runs，不增加第二套 runtime�
 
 ### 15.1 删除虚假契约
 
-当前 `cacheable: bool` 没有运行语义，且被标记的 `read_file`、glob、search 会随 workspace
-变化。实施 cache 前应删除这些 `cacheable=True`，而不是继续承诺 args-only cache。
+基线中的 `cacheable: bool` 没有运行语义，且被标记的 `read_file`、glob、search 会随
+workspace 变化。实现已删除这些 `cacheable=True`，不再承诺 args-only cache。
 
-`parallelable` 也应遵循同一规则：没有并发 scheduler 消费时不作为公共保证。
+`parallelable` 也已删除；没有并发 scheduler 消费时不作为公共保证。
 
 ### 15.2 第一版 cache
 
@@ -861,7 +861,7 @@ RLM 复用 ArtifactStore、sandbox 和 child runs，不增加第二套 runtime�
 - pure、deterministic；
 - 所有输入可形成稳定 fingerprint；
 - 无外部写入；
-- 无 run-scoped artifact；
+- 若输入是 run-scoped artifact，scope、实际内容 fingerprint 与完整性必须可验证；
 - 成功结果较小。
 
 trusted provider 提供可选 cache key；无法生成可靠 key 就返回 miss/disabled。key 至少包含：
@@ -979,9 +979,9 @@ ledger 实现、middleware patch、projection writer、interrupt controller 等�
 - PolicyEngine；
 - RuntimeEventListener。
 
-未来只有在真实实现阶段才增加：
+已经有两个真实实现，因此当前存在最小 `ToolResultCache` adapter seam。未来仍只在真实实现
+阶段增加：
 
-- Tool cache adapter；
 - workflow sandbox runner；
 - workflow journal/store；
 - run lease store。
@@ -1007,10 +1007,13 @@ ledger 实现、middleware patch、projection writer、interrupt controller 等�
 | ADR-015 宿主工具策略 | 保持 | trusted policy、Auto Mode、hard-deny recheck 与 approval actor 已落地 |
 | ADR-016 Durable event feed | 保持 | 固定 watermark、非阻塞 subscriber、显式 attach 与 cursor reconnect 已落地 |
 | ADR-017 前台 delegate | 保持 | child Run provenance、确定性 id、只读 catalog cap 与 host supervisor 已落地 |
+| ADR-018 有界递归 delegate | 保持 | 深度、数量、cap digest、child tree 与 stop 路由已落地 |
+| ADR-019 RLM artifact query | 保持 | built-in skill、capture/query 与 bounded child excerpt 已落地 |
+| ADR-020 Pure tool cache | 保持 | provider fingerprint、memory/SQLite adapter 与 durable cache_hit 已落地 |
 
 实施以下变化前应分别新增或修订 ADR：
 
-1. child run provenance 与 background supervisor；
+1. background supervisor；
 2. durable script workflow/journal；
 3. lease/fencing。
 
@@ -1086,7 +1089,7 @@ ledger 实现、middleware patch、projection writer、interrupt controller 等�
 - subagent 深度/数量、per-child `max_turns`、definition/policy cap digest 与 child tree
   （已实现）；
 - RLM built-in skill、run-scoped capture/query 与 bounded delegate（已实现）；
-- 一个 pure tool cache；
+- `rlm_query` pure tool cache（memory + SQLite，已实现）；
 
 只有真实需求出现后，再增加 background spawn/read/wait。
 

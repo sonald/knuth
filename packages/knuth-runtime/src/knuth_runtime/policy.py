@@ -369,7 +369,7 @@ def _default_rules() -> tuple[ToolPolicyRule, ...]:
             rlm,
             "rlm_query",
             ToolCallDecision.ALLOWED,
-            ToolEffect.READ,
+            ToolEffect.PURE,
             ToolRisk.LOW,
             "rlm_query only reads bounded text from a current-run RLM artifact",
         ),

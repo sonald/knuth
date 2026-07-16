@@ -138,6 +138,13 @@ RLM 不增加新 runtime。内置 `rlm` skill 让 parent 用 `rlm_capture` 把�
 kind 正确且 bytes/SHA-256 完整匹配的 RLM artifact。parent 只把聚焦问题和小片段交给前台
 `delegate`，child 不直接读取 parent artifact；最终答案仍由 parent 汇总。详见 ADR-019。
 
+工具缓存只对 host 冻结为 `PURE`、manifest 明确参与且 trusted provider 能生成完整依赖
+fingerprint 的调用生效。第一版唯一消费者是 `rlm_query`；key 包含 binding digest、canonical
+args、run scope、实际 artifact SHA-256 和 durable policy digest。memory runtime 使用有界
+LRU，SQLite runtime 使用同库独立 cache table。命中仍写普通
+`tool.invocation_completed(tool_status=cache_hit)`；cache 缺失、损坏或删除统一按 miss，不是
+replay 输入，也不用于外部写幂等。详见 ADR-020。
+
 前台 subagent 复用普通 child `Run` 与 external-result 工具协议。root 调用
 `delegate(prompt)` 后进入 `WAITING_TOOL_RESULT`；Knuth IM 宿主按
 `(parent_run_id, parent_tool_call_id)` 派生唯一 child id，通过既有 live manager 驱动 child，
@@ -184,7 +191,7 @@ pending `delegate` 也从同一 `/tool-requests` 投影恢复，但 renderer 不
 
 - 通用 `BlockingHook` / `HookPoint` 执行框架；
 - daemon/worker lease 与跨进程 live-session 接管；
-- workflow IR、tool cache、rollback/compensation；
+- workflow IR、rollback/compensation；
 - 多用户、多租户与远程 artifact backend。
 
 这些内容不是当前公共契约；出现真实需求时再单独设计。

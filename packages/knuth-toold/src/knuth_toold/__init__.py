@@ -18,6 +18,11 @@ from knuth_toold.broker import (
     ToolPolicyError,
     ToolProposal,
 )
+from knuth_toold.cache import (
+    MemoryToolResultCache,
+    ToolCacheDescriptor,
+    ToolResultCache,
+)
 from knuth_toold.builtins import (
     BuiltinToolProvider,
     PythonTool,
@@ -42,6 +47,7 @@ __all__ = [
     "AllowAllPolicy",
     "BuiltinToolProvider",
     "InterruptSignal",
+    "MemoryToolResultCache",
     "PolicyDecision",
     "PolicyEngine",
     "PythonTool",
@@ -56,6 +62,7 @@ __all__ = [
     "SkillValidationError",
     "Tool",
     "ToolBroker",
+    "ToolCacheDescriptor",
     "ToolPolicyError",
     "ToolEffect",
     "ToolExecutionOutcome",
@@ -65,6 +72,7 @@ __all__ = [
     "ToolProvider",
     "ToolRegistry",
     "ToolResult",
+    "ToolResultCache",
     "ToolResultStatus",
     "ToolRisk",
     "ToolRuntimeContext",

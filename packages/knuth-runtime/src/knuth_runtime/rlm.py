@@ -10,6 +10,7 @@ from knuth.core.tools import ToolResult
 from knuth_runtime.artifacts import FilesystemArtifactStore
 from knuth_runtime.ledger import RunLedger
 from knuth_toold.base import ToolManifest, ToolRuntimeContext
+from knuth_toold.cache import ToolCacheDescriptor
 
 _RLM_ARTIFACT_KIND = "rlm_context"
 _MAX_CAPTURE_BYTES = 4 * 1024 * 1024
@@ -105,14 +106,36 @@ class RLMToolProvider:
                         }
                     ],
                 },
+                cacheable=True,
                 risk=ToolRisk.LOW,
-                effect=ToolEffect.READ,
+                effect=ToolEffect.PURE,
                 max_arguments_bytes=2048,
             ),
         ]
 
     def binding_revision(self, _run_id: str, _tool_name: str) -> str:
         return self._BINDING_REVISION
+
+    async def cache_descriptor(
+        self,
+        invocation: ToolInvocation,
+    ) -> ToolCacheDescriptor | None:
+        if invocation.tool_name != "rlm_query":
+            return None
+        artifact_id = invocation.args.get("artifact_id")
+        if not isinstance(artifact_id, str) or not artifact_id:
+            return None
+        try:
+            artifact, _ = await self._validated_artifact(
+                invocation.run_id,
+                artifact_id,
+            )
+        except (KeyError, FileNotFoundError, ValueError):
+            return None
+        return ToolCacheDescriptor(
+            scope=f"run:{invocation.run_id}",
+            dependency_fingerprint=f"sha256:{artifact.sha256}",
+        )
 
     async def call_tool(
         self,
@@ -186,39 +209,21 @@ class RLMToolProvider:
                 "artifact_id must be a non-empty string",
             )
         try:
-            artifact = await self._artifact_store.describe(
+            artifact, data = await self._validated_artifact(
                 invocation.run_id,
                 artifact_id,
-                require_committed=True,
             )
         except (KeyError, FileNotFoundError, ValueError):
             return ToolResult.from_error(
                 "invalid_rlm_artifact",
                 "artifact_id must name a committed RLM artifact in the current Run",
             )
-        if artifact.kind != _RLM_ARTIFACT_KIND or artifact.bytes > _MAX_CAPTURE_BYTES:
-            return ToolResult.from_error(
-                "invalid_rlm_artifact",
-                "artifact_id must name a committed RLM artifact in the current Run",
-            )
         try:
-            data = await self._artifact_store.read_bytes(
-                invocation.run_id,
-                artifact_id,
-            )
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             return ToolResult.from_error(
                 "invalid_rlm_artifact",
                 "RLM artifacts must contain UTF-8 text",
-            )
-        if (
-            len(data) != artifact.bytes
-            or hashlib.sha256(data).hexdigest() != artifact.sha256
-        ):
-            return ToolResult.from_error(
-                "invalid_rlm_artifact",
-                "RLM artifact bytes do not match their durable metadata",
             )
 
         mode = invocation.args.get("mode")
@@ -230,6 +235,26 @@ class RLMToolProvider:
             "invalid_rlm_query_mode",
             "mode must be slice or search",
         )
+
+    async def _validated_artifact(
+        self,
+        run_id: str,
+        artifact_id: str,
+    ):
+        artifact = await self._artifact_store.describe(
+            run_id,
+            artifact_id,
+            require_committed=True,
+        )
+        if artifact.kind != _RLM_ARTIFACT_KIND or artifact.bytes > _MAX_CAPTURE_BYTES:
+            raise ValueError("not a bounded RLM artifact")
+        data = await self._artifact_store.read_bytes(run_id, artifact_id)
+        if (
+            len(data) != artifact.bytes
+            or hashlib.sha256(data).hexdigest() != artifact.sha256
+        ):
+            raise ValueError("artifact bytes do not match metadata")
+        return artifact, data
 
     @staticmethod
     def _slice(

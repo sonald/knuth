@@ -32,7 +32,13 @@ from knuth.core.runtime_events import (
 )
 from knuth.core.types import RunStatus
 from knuth_llmd import InferenceConfig
-from knuth_toold import ToolBroker, ToolProvider, ToolRegistry, create_default_registry
+from knuth_toold import (
+    MemoryToolResultCache,
+    ToolBroker,
+    ToolProvider,
+    ToolRegistry,
+    create_default_registry,
+)
 from knuth_toold.broker import (
     PolicyEngine as ToolPolicyEngine,
     ToolNamesForRun,
@@ -46,6 +52,7 @@ from knuth_runtime.context import (
     project_messages_from_events,
     raw_ledger_messages_from_events,
 )
+from knuth_runtime.cache import SQLiteToolResultCache
 from knuth_runtime.artifacts import FilesystemArtifactStore
 from knuth_runtime.ledger import (
     EventPage,
@@ -802,6 +809,7 @@ def build_sqlite_runtime(
         ),
         artifact_sink_provider=artifact_store,
         tool_names_for_run=tool_names_for_run,
+        result_cache=SQLiteToolResultCache(ledger.db_path),
     )
     message_middleware_runner = MessageMiddlewareRunner(
         ledger,
@@ -884,6 +892,7 @@ def build_memory_runtime(
             ),
             artifact_sink_provider=artifact_store,
             tool_names_for_run=tool_names_for_run,
+            result_cache=MemoryToolResultCache(),
         )
     else:
         if policy_engine is not None:
@@ -896,6 +905,8 @@ def build_memory_runtime(
             )
         if tool_broker.artifact_sink_provider is None:
             tool_broker.artifact_sink_provider = artifact_store
+        if tool_broker.result_cache is None:
+            tool_broker.result_cache = MemoryToolResultCache()
         tool_broker.registry.add_provider(RLMToolProvider(ledger, artifact_store))
         tool_broker.registry.add_provider(SkillToolProvider(skill_manager))
     message_middleware_runner = MessageMiddlewareRunner(

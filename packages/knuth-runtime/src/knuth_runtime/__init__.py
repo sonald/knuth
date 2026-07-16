@@ -15,6 +15,7 @@ from knuth_runtime.agent import (
     build_sqlite_runtime,
 )
 from knuth_runtime.artifacts import FilesystemArtifactStore
+from knuth_runtime.cache import SQLiteToolResultCache
 from knuth_runtime.debug import DEFAULT_DEBUG_SINK_DIR, DebugEventSink
 from knuth_runtime.interrupts import InterruptController
 from knuth_runtime.context import (
@@ -108,6 +109,7 @@ __all__ = [
     "RunLedger",
     "RunLedgerState",
     "SecretPattern",
+    "SQLiteToolResultCache",
     "RunResult",
     "RunSession",
     "RuntimeEventInterest",
