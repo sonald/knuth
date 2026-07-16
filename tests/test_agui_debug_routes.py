@@ -7,7 +7,6 @@ actually emitted, plus a raw SSE that replays history and marks completion.
 
 from __future__ import annotations
 
-import json
 import tempfile
 import unittest
 
@@ -70,6 +69,8 @@ class DebugEventRoutesTests(unittest.TestCase):
         seqs = [event["seq"] for event in events]
         self.assertEqual(seqs, sorted(seqs))
         self.assertEqual(body["lastSeq"], seqs[-1])
+        self.assertEqual(body["throughSeq"], seqs[-1])
+        self.assertFalse(body["hasMore"])
 
     def test_events_after_seq_returns_only_newer(self) -> None:
         with tempfile.TemporaryDirectory() as workspace:
@@ -84,6 +85,39 @@ class DebugEventRoutesTests(unittest.TestCase):
 
         self.assertTrue(tail)
         self.assertTrue(all(event["seq"] > midpoint for event in tail))
+
+    def test_events_endpoint_pages_with_fixed_through_seq(self) -> None:
+        with tempfile.TemporaryDirectory() as workspace:
+            app = create_app(_runtime(workspace))
+            with TestClient(app) as client:
+                _drive_one_run(client, "run_dbg_page")
+                first = client.get(
+                    "/threads/run_dbg_page/events?limit=3"
+                ).json()
+                second = client.get(
+                    "/threads/run_dbg_page/events"
+                    f"?after_seq={first['lastSeq']}"
+                    f"&through_seq={first['throughSeq']}"
+                    "&limit=3"
+                ).json()
+
+        self.assertEqual(len(first["events"]), 3)
+        self.assertTrue(first["hasMore"])
+        self.assertEqual(second["throughSeq"], first["throughSeq"])
+        self.assertTrue(
+            all(event["seq"] > first["lastSeq"] for event in second["events"])
+        )
+
+    def test_events_endpoint_rejects_invalid_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as workspace:
+            app = create_app(_runtime(workspace))
+            with TestClient(app) as client:
+                _drive_one_run(client, "run_dbg_invalid_page")
+                response = client.get(
+                    "/threads/run_dbg_invalid_page/events?limit=0"
+                )
+
+        self.assertEqual(response.status_code, 400)
 
     def test_unknown_thread_is_404(self) -> None:
         with tempfile.TemporaryDirectory() as workspace:

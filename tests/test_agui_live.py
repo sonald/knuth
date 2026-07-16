@@ -11,7 +11,11 @@ import unittest
 
 import anyio
 
-from knuth.core.events import InferenceAborted, InferenceGenerationCompleted
+from knuth.core.events import (
+    InferenceAborted,
+    InferenceContentDelta,
+    InferenceGenerationCompleted,
+)
 from knuth.core.interrupts import InterruptSignal
 from knuth.core.invocations import ToolEffect, ToolInvocationStatus, ToolRisk
 from knuth.core.messages import InferenceMessage, InferenceRole, ToolCall as CoreToolCall
@@ -44,6 +48,30 @@ class _OkModel:
             seq=1,
             run_id=config.run_id,
             message=InferenceMessage(role=InferenceRole.ASSISTANT, content="done"),
+        )
+
+
+class _BurstModel:
+    """Produces more deltas than one idle browser subscriber can buffer."""
+
+    model = "burst"
+
+    async def stream(self, messages, tools, config, runtime=None):
+        for seq in range(1, 602):
+            yield InferenceContentDelta(
+                generation_id="g1",
+                seq=seq,
+                run_id=config.run_id,
+                delta="x",
+            )
+        yield InferenceGenerationCompleted(
+            generation_id="g1",
+            seq=602,
+            run_id=config.run_id,
+            message=InferenceMessage(
+                role=InferenceRole.ASSISTANT,
+                content="x" * 601,
+            ),
         )
 
 
@@ -166,6 +194,30 @@ def _factory(runtime, prompt, run_id):
 
 
 class LiveManagerTests(unittest.TestCase):
+    def test_slow_subscriber_does_not_backpressure_agent_loop(self) -> None:
+        async def scenario():
+            runtime = _runtime(_BurstModel())
+            manager = LiveRunManager(runtime, deadline_s=5.0)
+            async with anyio.create_task_group() as tg:
+                manager.bind(tg)
+                live, subscriber = await manager.start_or_attach(
+                    "run_burst",
+                    prompt="go",
+                    build_factory=_factory(runtime, "go", "run_burst"),
+                )
+                # Deliberately never read subscriber.stream. The run must still
+                # finish; only this bounded subscription is closed on overflow.
+                with anyio.fail_after(2.0):
+                    await live.finished.wait()
+                reason = subscriber.close_reason
+                await subscriber.aclose()
+                tg.cancel_scope.cancel()
+            return await runtime.status("run_burst"), reason
+
+        status, close_reason = anyio.run(scenario)
+        self.assertEqual(status, RunStatus.SUCCEEDED)
+        self.assertEqual(close_reason, "overflow")
+
     def test_pause_routes_to_live_session_and_waits_for_safe_point(self) -> None:
         async def scenario():
             model = _PausableToolModel()

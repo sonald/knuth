@@ -70,6 +70,7 @@ export function DebugEventViewer() {
   const [isDesktop, setIsDesktop] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const seenSeqRef = useRef<Set<number>>(new Set());
+  const lastSeqRef = useRef(0);
   const transientCounter = useRef(0);
   const listRef = useRef<HTMLDivElement | null>(null);
   const followRef = useRef(true);
@@ -115,6 +116,7 @@ export function DebugEventViewer() {
     const controller = new AbortController();
     abortRef.current = controller;
     seenSeqRef.current = new Set();
+    lastSeqRef.current = 0;
     transientCounter.current = 0;
     setRows([]);
     setSelectedKey(undefined);
@@ -122,10 +124,14 @@ export function DebugEventViewer() {
     setStreamError(undefined);
     setStreaming(true);
 
+    let reconnectRequired = false;
     const onFrame = (frame: DebugStreamFrame) => {
       if (frame.phase === "control") {
         if (frame.control === "error") {
           setStreamError(`${frame.code ?? "error"}: ${frame.message}`);
+        } else {
+          lastSeqRef.current = Math.max(lastSeqRef.current, frame.lastSeq);
+          reconnectRequired = frame.control === "subscription_overflow";
         }
         return;
       }
@@ -135,6 +141,7 @@ export function DebugEventViewer() {
       if (seq != null) {
         if (seenSeqRef.current.has(seq)) return; // dedupe durable replays
         seenSeqRef.current.add(seq);
+        lastSeqRef.current = Math.max(lastSeqRef.current, seq);
         key = `d:${seq}`;
       } else {
         key = `t:${transientCounter.current++}`;
@@ -142,7 +149,20 @@ export function DebugEventViewer() {
       setRows((prev) => [...prev, { key, event, live: frame.phase === "live" }]);
     };
 
-    streamDebugEvents(connection, activeThreadId, onFrame, controller.signal)
+    const consume = async () => {
+      do {
+        reconnectRequired = false;
+        await streamDebugEvents(
+          connection,
+          activeThreadId,
+          onFrame,
+          controller.signal,
+          lastSeqRef.current,
+        );
+      } while (reconnectRequired && !controller.signal.aborted);
+    };
+
+    consume()
       .then(() => setStreaming(false))
       .catch((err) => {
         if (!controller.signal.aborted) {

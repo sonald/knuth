@@ -39,12 +39,19 @@ class _Subscriber:
         self._send, self._receive = anyio.create_memory_object_stream[RuntimeEvent](
             buffer
         )
+        self._close_reason: str | None = None
 
-    async def push(self, event: RuntimeEvent) -> None:
+    def push_nowait(self, event: RuntimeEvent) -> bool:
+        """Best-effort delivery; a slow browser never backpressures the run."""
         try:
-            await self._send.send(event)
+            self._send.send_nowait(event)
+        except anyio.WouldBlock:
+            self.close("overflow")
+            return False
         except (anyio.BrokenResourceError, anyio.ClosedResourceError):
-            pass
+            self.close("disconnected")
+            return False
+        return True
 
     @property
     def stream(self) -> anyio.abc.ObjectReceiveStream[RuntimeEvent]:
@@ -54,16 +61,22 @@ class _Subscriber:
         # ``close_all`` may already have synchronously closed the producer.
         # Synchronous close is idempotent and still guarantees the consumer
         # endpoint is released when the SSE generator exits.
-        self._send.close()
+        self.close("client_closed")
         self._receive.close()
 
-    def close(self) -> None:
+    def close(self, reason: str = "run_finished") -> None:
         # Close only the producer. The SSE task may still be draining buffered
         # canonical events (notably approval.requested before invocation.ended).
         # Closing its receive end from this task raises ClosedResourceError and
         # can turn an ordinary WAITING_APPROVAL boundary into a spurious
         # RUN_ERROR before the buffered approval reaches the browser.
+        if self._close_reason is None:
+            self._close_reason = reason
         self._send.close()
+
+    @property
+    def close_reason(self) -> str | None:
+        return self._close_reason
 
 
 class _Fanout:
@@ -76,8 +89,8 @@ class _Fanout:
     def __init__(self) -> None:
         self._subscribers: set[_Subscriber] = set()
 
-    def add(self) -> _Subscriber:
-        subscriber = _Subscriber()
+    def add(self, *, buffer: int = 512) -> _Subscriber:
+        subscriber = _Subscriber(buffer)
         self._subscribers.add(subscriber)
         return subscriber
 
@@ -86,7 +99,8 @@ class _Fanout:
 
     async def handle_event(self, event: RuntimeEvent) -> None:
         for subscriber in list(self._subscribers):
-            await subscriber.push(event)
+            if not subscriber.push_nowait(event):
+                self._subscribers.discard(subscriber)
 
     def close_all(self) -> None:
         for subscriber in list(self._subscribers):

@@ -18,9 +18,10 @@ import json
 from collections.abc import AsyncIterator
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 
+from knuth_agui.feed import stream_event_feed
 from knuth_agui.live import LiveRunManager
 
 
@@ -60,7 +61,10 @@ def register_debug_routes(
 
     @app.get("/threads/{thread_id}/events")
     async def debug_events(
-        thread_id: str, after_seq: int | None = None
+        thread_id: str,
+        after_seq: int = 0,
+        through_seq: int | None = None,
+        limit: int = 200,
     ) -> dict[str, Any]:
         """Replay durable, full-fidelity ``RuntimeEvent`` values for a run.
 
@@ -70,16 +74,26 @@ def register_debug_routes(
 
         canonical_thread_id({"threadId": thread_id})
         await _ensure_run_exists(thread_id)
-        events = await runtime.events(thread_id)
-        if after_seq is not None:
-            events = [event for event in events if event.seq > after_seq]
-        payload = [_event_json(event) for event in events]
-        last_seq = events[-1].seq if events else after_seq
-        return {"runId": thread_id, "events": payload, "lastSeq": last_seq}
+        try:
+            page = await runtime.events(
+                thread_id,
+                after_seq=after_seq,
+                through_seq=through_seq,
+                limit=limit,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {
+            "runId": thread_id,
+            "events": [_event_json(event) for event in page.events],
+            "lastSeq": page.last_seq,
+            "hasMore": page.has_more,
+            "throughSeq": page.through_seq,
+        }
 
     @app.get("/threads/{thread_id}/events/stream")
     async def debug_events_stream(
-        thread_id: str, request: Request
+        thread_id: str, after_seq: int = 0
     ) -> StreamingResponse:
         """Raw event SSE: replay durable history, then tail live events.
 
@@ -94,39 +108,36 @@ def register_debug_routes(
         canonical_thread_id({"threadId": thread_id})
         await _ensure_run_exists(thread_id)
 
-        # Attach first, then snapshot history: any durable event that lands
-        # between attach and snapshot appears in both the replay and the live
-        # feed, and is de-duplicated below by ``seq <= cut``.
         attached = manager.attach_if_live(thread_id)
-        events = await runtime.events(thread_id)
-        cut = events[-1].seq if events else 0
 
         async def event_stream() -> AsyncIterator[str]:
             try:
-                for event in events:
-                    yield _sse({"phase": "replay", "event": _event_json(event)})
-                yield _sse(
-                    {
-                        "phase": "control",
-                        "control": "replay_complete",
-                        "lastSeq": cut,
-                        "live": attached is not None,
-                    }
-                )
-                if attached is None:
-                    return
-                live, subscriber = attached
-                try:
-                    async for event in subscriber.stream:
-                        # Durable events with a replayed seq are duplicates;
-                        # transient events have no seq and always pass through.
-                        seq = getattr(event, "seq", None)
-                        if seq is not None and seq <= cut:
-                            continue
-                        yield _sse({"phase": "live", "event": _event_json(event)})
-                finally:
-                    live.fanout.remove(subscriber)
-                    await subscriber.aclose()
+                feed_attached = None
+                if attached is not None:
+                    live, subscriber = attached
+                    feed_attached = (live.fanout, subscriber)
+                async for frame in stream_event_feed(
+                    runtime,
+                    thread_id,
+                    attached=feed_attached,
+                    after_seq=after_seq,
+                ):
+                    if frame.event is not None:
+                        yield _sse(
+                            {
+                                "phase": frame.phase,
+                                "event": _event_json(frame.event),
+                            }
+                        )
+                        continue
+                    yield _sse(
+                        {
+                            "phase": "control",
+                            "control": frame.control,
+                            "lastSeq": frame.last_seq,
+                            "live": frame.live,
+                        }
+                    )
             except Exception as exc:  # pragma: no cover - defensive stream guard
                 yield _sse(
                     {

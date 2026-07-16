@@ -6,8 +6,14 @@ from pathlib import Path
 
 import anyio
 
-from knuth.core.events import ConversationNoticeDraft
+from knuth.core.events import (
+    ConversationNoticeDraft,
+    ModelContentDeltaDraft,
+    emit_transient_runtime_event,
+)
 from knuth_runtime import MemoryRunLedger, SQLiteRunLedger
+from knuth_agui.feed import stream_event_feed
+from knuth_agui.live import _Fanout
 
 
 async def _seed(ledger, run_id: str) -> None:
@@ -108,6 +114,70 @@ class EventFeedTests(unittest.TestCase):
             with self.subTest(ledger=ledger.__class__.__name__):
                 errors = anyio.run(scenario, ledger)
                 self.assertEqual(len(errors), 5)
+
+    def test_replay_tail_deduplicates_attach_snapshot_race(self) -> None:
+        async def scenario():
+            ledger = MemoryRunLedger()
+            await _seed(ledger, "run_tail")
+            fanout = _Fanout()
+            subscriber = fanout.add(buffer=10)
+
+            class RacingRuntime:
+                first = True
+
+                async def events(self, run_id, **kwargs):
+                    page = await ledger.event_page(run_id, **kwargs)
+                    if self.first:
+                        self.first = False
+                        existing = (await ledger.list_events(run_id))[-1]
+                        await fanout.handle_event(existing)
+                        appended = await ledger.apply(
+                            run_id,
+                            ConversationNoticeDraft(
+                                kind="runtime",
+                                content="after watermark",
+                            ),
+                        )
+                        await fanout.handle_event(appended)
+                        await fanout.handle_event(
+                            emit_transient_runtime_event(
+                                run_id,
+                                ModelContentDeltaDraft(delta="live"),
+                                event_id="evt_live_delta",
+                                created_at="2026-07-16T00:00:00Z",
+                            )
+                        )
+                        fanout.close_all()
+                    return page
+
+            frames = []
+            async for frame in stream_event_feed(
+                RacingRuntime(),
+                "run_tail",
+                attached=(fanout, subscriber),
+                page_size=2,
+            ):
+                frames.append(frame)
+            return frames
+
+        frames = anyio.run(scenario)
+        durable = [
+            frame.event.seq
+            for frame in frames
+            if frame.event is not None and hasattr(frame.event, "seq")
+        ]
+        self.assertEqual(durable, [1, 2, 3, 4, 5, 6, 7])
+        replay_complete = [
+            frame for frame in frames if frame.control == "replay_complete"
+        ]
+        self.assertEqual(len(replay_complete), 1)
+        self.assertEqual(replay_complete[0].last_seq, 6)
+        live_types = [
+            frame.event.type
+            for frame in frames
+            if frame.phase == "live" and frame.event is not None
+        ]
+        self.assertEqual(live_types, ["conversation.notice", "model.content.delta"])
 
 
 if __name__ == "__main__":

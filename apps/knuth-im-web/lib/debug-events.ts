@@ -33,12 +33,20 @@ export type DebugStreamFrame =
       lastSeq: number;
       live: boolean;
     }
+  | {
+      phase: "control";
+      control: "subscription_overflow";
+      lastSeq: number;
+      live: true;
+    }
   | { phase: "control"; control: "error"; message: string; code?: string };
 
 export type DebugEventsResponse = {
   runId: string;
   events: RawRuntimeEvent[];
-  lastSeq: number | null;
+  lastSeq: number;
+  hasMore: boolean;
+  throughSeq: number;
 };
 
 function normalize(endpoint: AgentEndpoint): AgentConnection {
@@ -67,18 +75,39 @@ export async function resolveDebugConnection(): Promise<AgentConnection> {
 export async function fetchDebugEvents(
   endpoint: AgentEndpoint,
   threadId: string,
-  afterSeq?: number,
+  afterSeq = 0,
 ): Promise<DebugEventsResponse> {
   const connection = normalize(endpoint);
-  const query = afterSeq != null ? `?after_seq=${afterSeq}` : "";
-  const response = await fetch(
-    `${connection.baseUrl}/threads/${threadId}/events${query}`,
-    { cache: "no-store", headers: connection.headers },
-  );
-  if (!response.ok) {
-    throw new Error(await response.text());
+  const events: RawRuntimeEvent[] = [];
+  let cursor = afterSeq;
+  let throughSeq: number | undefined;
+  let hasMore = true;
+
+  while (hasMore) {
+    const query = new URLSearchParams({
+      after_seq: String(cursor),
+      limit: "200",
+    });
+    if (throughSeq != null) query.set("through_seq", String(throughSeq));
+    const response = await fetch(
+      `${connection.baseUrl}/threads/${threadId}/events?${query}`,
+      { cache: "no-store", headers: connection.headers },
+    );
+    if (!response.ok) throw new Error(await response.text());
+    const page = (await response.json()) as DebugEventsResponse;
+    events.push(...page.events);
+    cursor = page.lastSeq;
+    throughSeq = page.throughSeq;
+    hasMore = page.hasMore;
   }
-  return (await response.json()) as DebugEventsResponse;
+
+  return {
+    runId: threadId,
+    events,
+    lastSeq: cursor,
+    hasMore: false,
+    throughSeq: throughSeq ?? cursor,
+  };
 }
 
 // Read the raw SSE event stream, invoking onFrame per decoded frame. Resolves
@@ -88,10 +117,11 @@ export async function streamDebugEvents(
   threadId: string,
   onFrame: (frame: DebugStreamFrame) => void,
   signal?: AbortSignal,
+  afterSeq = 0,
 ): Promise<void> {
   const connection = normalize(endpoint);
   const response = await fetch(
-    `${connection.baseUrl}/threads/${threadId}/events/stream`,
+    `${connection.baseUrl}/threads/${threadId}/events/stream?after_seq=${afterSeq}`,
     { headers: connection.headers, signal },
   );
   if (!response.ok || !response.body) {
