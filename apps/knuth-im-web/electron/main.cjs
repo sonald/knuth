@@ -13,6 +13,7 @@ const {
 } = require("electron");
 
 const { BackendManager } = require("./backend-manager.cjs");
+const { createNativeApprovalAdapter } = require("./native-approval.cjs");
 const { SettingsStore } = require("./settings-store.cjs");
 
 const APP_SCHEME = "knuth";
@@ -32,7 +33,14 @@ const backendManager = new BackendManager({
   },
 });
 let backendReady = null;
+let mainWindow = null;
 let debugWindow = null;
+const nativeApprovalAdapter = createNativeApprovalAdapter({
+  dialog,
+  backendManager,
+  getParentWindow: () =>
+    mainWindow && !mainWindow.isDestroyed() ? mainWindow : null,
+});
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -131,6 +139,12 @@ function createWindow() {
   });
 
   attachWindowGuards(window);
+  mainWindow = window;
+  window.on("closed", () => {
+    if (mainWindow === window) {
+      mainWindow = null;
+    }
+  });
 
   if (!app.isPackaged && process.env.ELECTRON_START_URL) {
     void window.loadURL(DEV_SERVER_URL);
@@ -189,6 +203,12 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle("knuth:open-event-viewer", () => {
     openEventViewer();
+  });
+  ipcMain.handle("knuth:approval:request", async (_event, input) => {
+    if (backendReady !== null) {
+      await backendReady;
+    }
+    return nativeApprovalAdapter.request(input);
   });
   ipcMain.handle("knuth:backend:restart", async () => {
     backendReady = backendManager.restart();

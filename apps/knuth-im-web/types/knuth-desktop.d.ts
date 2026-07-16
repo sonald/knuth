@@ -27,6 +27,10 @@ export type KnuthDesktopSettingsInput = {
   clearApiKey?: boolean;
 };
 
+export type NativeApprovalResult =
+  | { status: "resolved"; decision: "approved" | "denied" }
+  | { status: "dismissed" | "stale" | "conflict" | "unavailable" };
+
 declare global {
   interface Window {
     knuthDesktop?: {
@@ -48,6 +52,10 @@ declare global {
       }>;
       chooseWorkspace?: () => Promise<string | null>;
       openEventViewer?: () => Promise<void>;
+      requestNativeApproval?: (input: {
+        threadId: string;
+        approvalId: string;
+      }) => Promise<NativeApprovalResult>;
     };
   }
 }

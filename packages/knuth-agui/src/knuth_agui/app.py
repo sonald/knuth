@@ -331,10 +331,25 @@ def _is_authorized(request: Request, auth_token: str) -> bool:
     return secrets.compare_digest(token, auth_token)
 
 
+def _approval_actor(
+    request: Request,
+    native_approval_token: str | None,
+) -> str:
+    token = request.headers.get("x-knuth-native-approval-token", "")
+    if not token:
+        return "web:user"
+    if native_approval_token is None or not secrets.compare_digest(
+        token, native_approval_token
+    ):
+        raise HTTPException(status_code=403, detail="invalid native approval token")
+    return "native:user"
+
+
 def create_app(
     runtime: AgentRuntime,
     *,
     auth_token: str | None = None,
+    native_approval_token: str | None = None,
     client_tool_provider: AGUIClientToolProvider | None = None,
     interrupt_deadline_s: float = 30.0,
 ) -> FastAPI:
@@ -365,6 +380,7 @@ def create_app(
         allow_headers=["*"],
     )
     auth_token = auth_token or None
+    native_approval_token = native_approval_token or None
 
     @app.middleware("http")
     async def require_auth(request: Request, call_next):
@@ -675,11 +691,17 @@ def create_app(
                 status_code=400,
                 detail="approvalId and decision=approved|denied are required",
             )
+        if "actor" in body:
+            raise HTTPException(
+                status_code=400,
+                detail="approval actor is authenticated by the host, not request data",
+            )
+        actor = _approval_actor(request, native_approval_token)
         try:
             approval = await runtime.resolve_approval(
                 approval_id,
                 decision,
-                actor="web:user",
+                actor=actor,
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="approval not found") from exc

@@ -15,7 +15,8 @@
     "smoke:sidecar": "node scripts/smoke-sidecar.mjs",
     "smoke:sidecar-binary": "node scripts/smoke-sidecar-binary.mjs",
     "smoke:sidecar-real-env": "node scripts/smoke-sidecar-real-env.mjs",
-    "smoke:settings": "node scripts/smoke-settings-store.mjs"
+    "smoke:settings": "node scripts/smoke-settings-store.mjs",
+    "smoke:native-approval": "node scripts/smoke-native-approval.mjs"
   },
   "dependencies": {
     "@ag-ui/client": "0.0.57",

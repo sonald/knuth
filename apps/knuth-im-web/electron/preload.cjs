@@ -14,4 +14,6 @@ contextBridge.exposeInMainWorld("knuthDesktop", {
   clearChatgptAuth: () => ipcRenderer.invoke("knuth:settings:clearChatgptAuth"),
   chooseWorkspace: () => ipcRenderer.invoke("knuth:settings:chooseWorkspace"),
   openEventViewer: () => ipcRenderer.invoke("knuth:open-event-viewer"),
+  requestNativeApproval: (input) =>
+    ipcRenderer.invoke("knuth:approval:request", input),
 });

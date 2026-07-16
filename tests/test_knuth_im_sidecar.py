@@ -116,6 +116,7 @@ class KnuthIMSidecarTests(unittest.TestCase):
                         "KNUTH_IM_HOST=127.0.0.9",
                         "KNUTH_IM_PORT=8123",
                         "KNUTH_IM_AUTH_TOKEN=env-token",
+                        "KNUTH_IM_NATIVE_APPROVAL_TOKEN=env-native-token",
                     ]
                 ),
                 encoding="utf-8",
@@ -132,6 +133,8 @@ class KnuthIMSidecarTests(unittest.TestCase):
                         str(workspace),
                         "--auth-token",
                         "flag-token",
+                        "--native-approval-token",
+                        "flag-native-token",
                     ]
                 )
 
@@ -140,6 +143,7 @@ class KnuthIMSidecarTests(unittest.TestCase):
         self.assertEqual(config.db_path, db_path)
         self.assertEqual(config.workspace, workspace)
         self.assertEqual(config.auth_token, "flag-token")
+        self.assertEqual(config.native_approval_token, "flag-native-token")
 
 
 if __name__ == "__main__":

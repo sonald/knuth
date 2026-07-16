@@ -9,6 +9,9 @@ Knuth IM 的 Next.js timeline UI 与 Electron 桌面壳。前端通过 `@ag-ui/c
 内置 `present_ui` renderer 只渲染 v1 声明式 text/markdown/card/table/form/action/artifact
 组件。刷新或切换会话后从 open batch 恢复；表单和按钮只提交结构化 tool result，不执行
 模型提供的 HTML、JavaScript、网络或文件操作。
+Electron 中的 pending approval 会同时进入系统原生对话框。主进程重新查询服务端脱敏
+preview 后以主进程私有 capability 证明 `native:user`，renderer 不能伪造 actor。关闭对话框
+不改变状态，解决审批与 resume 仍是两步，Web 卡片可并发处理同一个请求。
 切回 `RUNNING` 会话时，前端先加载带 `lastSeq` 的 canonical history，再以 observation-only
 attach 补齐 cursor gap 并继续 live tail。慢连接溢出后自动用服务端返回的最后 durable cursor
 重连；旧 thread 的迟到 SSE/finally 由 generation 隔离，不能覆盖当前会话状态。

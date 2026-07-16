@@ -121,6 +121,13 @@ explicit ask 与 unknown binding 不能被 Auto Mode 绕过。IM/CLI 不再通�
 逐个伪造人工批准。动态 hard-deny adapter 同时返回当前规则 digest，classifier 接收组合后的
 policy digest；proposal 与 execution-time denial 因而都能审计实际策略版本。详见 ADR-015。
 
+Electron 原生审批是同一 durable Approval 的 host adapter。主进程按 `thread_id` 查询 pending
+approval，显示 ledger 已脱敏且有界的 preview，并通过同一 `/approve` 控制入口记录
+`native:user`；该 actor 由不暴露给 renderer 的 host capability token 认证，不能由 request
+body 自报。Web 默认记录 `web:user`。主进程不自动 resume，renderer 只有在当前会话仍 active
+且全部 pending approval 已解决后才显式重开 run stream。Web/原生同时决定时仍由
+first-writer-wins 处理，原生 adapter 对同一 approval 只展示一个系统对话框。
+
 工具 observation 是必填的模型可见文本。大原始输出由工具写入独立
 `FilesystemArtifactStore`，observation 只保留摘要和可查询路径；artifact 不从 ledger
 复水回上下文。secret 在事件 append 和 artifact 写入前脱敏。

@@ -1300,6 +1300,60 @@ class AGUIM2Tests(unittest.TestCase):
         )
         self.assertEqual(resolved.resolved_by, "web:user")
 
+    def test_approval_endpoint_records_native_actor_and_rejects_unknown_actor(
+        self,
+    ) -> None:
+        runtime = self._approval_runtime()
+        app = create_app(runtime, native_approval_token="native-secret")
+        run_id = "run_native_approval_actor_1"
+        with TestClient(app) as client:
+            events = self._post_agent(
+                client,
+                {
+                    "threadId": run_id,
+                    "messages": [{"role": "user", "content": "where am I?"}],
+                },
+            )
+            approval_id = next(
+                event["value"]["approvalId"]
+                for event in events
+                if event["type"] == "CUSTOM"
+                and event["name"] == "knuth.approval_requested"
+            )
+            invalid = client.post(
+                "/approve",
+                json={
+                    "approvalId": approval_id,
+                    "decision": "approved",
+                    "actor": "model:user",
+                },
+            )
+            spoofed = client.post(
+                "/approve",
+                json={
+                    "approvalId": approval_id,
+                    "decision": "approved",
+                },
+                headers={"X-Knuth-Native-Approval-Token": "wrong-secret"},
+            )
+            resolved = client.post(
+                "/approve",
+                json={
+                    "approvalId": approval_id,
+                    "decision": "approved",
+                },
+                headers={"X-Knuth-Native-Approval-Token": "native-secret"},
+            )
+
+        self.assertEqual(invalid.status_code, 400, invalid.text)
+        self.assertEqual(spoofed.status_code, 403, spoofed.text)
+        self.assertEqual(resolved.status_code, 200, resolved.text)
+        durable = anyio.run(runtime.events, run_id)
+        resolution = next(
+            event for event in durable if event.type == "approval.resolved"
+        )
+        self.assertEqual(resolution.resolved_by, "native:user")
+
     def test_reopening_waiting_approval_thread_returns_409_not_failed_stream(
         self,
     ) -> None:

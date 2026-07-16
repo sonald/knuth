@@ -137,6 +137,7 @@ class BackendManager {
     this.outputBuffer = "";
     this.deviceCodeParseWarningLogged = false;
     this.openedChatgptLoginKey = "";
+    this.nativeApprovalToken = null;
     this.state = {
       status: "starting",
       baseUrl: process.env.NEXT_PUBLIC_KNUTH_AGUI_URL || DEFAULT_EXTERNAL_URL,
@@ -162,6 +163,8 @@ class BackendManager {
   async _start() {
     const mode = process.env.KNUTH_IM_ELECTRON_BACKEND || "sidecar";
     if (mode === "external") {
+      this.nativeApprovalToken =
+        process.env.KNUTH_IM_NATIVE_APPROVAL_TOKEN || null;
       this.state = {
         status: "external",
         baseUrl:
@@ -179,6 +182,7 @@ class BackendManager {
 
     const settings = this.resolveModelSettings();
     if (!settings.ready) {
+      this.nativeApprovalToken = null;
       const host = process.env.KNUTH_IM_HOST || DEFAULT_HOST;
       const port = Number(process.env.KNUTH_IM_PORT || 8000);
       const baseUrl = `http://${host}:${port}`;
@@ -198,6 +202,8 @@ class BackendManager {
     const port = Number(process.env.KNUTH_IM_PORT || (await getFreePort(host)));
     const baseUrl = `http://${host}:${port}`;
     const token = randomToken();
+    const nativeApprovalToken = randomToken();
+    this.nativeApprovalToken = nativeApprovalToken;
     const workspace = settings.workspace || localWorkspace(this.app, this.appRoot);
     const dbPath =
       settings.dbPath ||
@@ -234,6 +240,7 @@ class BackendManager {
       ...process.env,
       ...modelEnvironment(settings),
       KNUTH_IM_AUTH_TOKEN: token,
+      KNUTH_IM_NATIVE_APPROVAL_TOKEN: nativeApprovalToken,
     };
     if (settings.authMode === "chatgpt") {
       delete childEnv.KNUTH_API_KEY;
@@ -289,6 +296,16 @@ class BackendManager {
 
   connection() {
     return this.state;
+  }
+
+  nativeApprovalHeaders() {
+    if (!this.nativeApprovalToken) {
+      return null;
+    }
+    return {
+      ...(this.state.headers ?? {}),
+      "X-Knuth-Native-Approval-Token": this.nativeApprovalToken,
+    };
   }
 
   resolveModelSettings() {

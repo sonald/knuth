@@ -642,12 +642,15 @@ export function KnuthIMApp() {
   const abortRef = useRef<AbortController | null>(null);
   const streamGenerationRef = useRef(0);
   const threadSelectionRef = useRef(0);
+  const activeThreadIdRef = useRef<string | undefined>(undefined);
   const thinkingIdRef = useRef<string | null>(null);
   const submittedClientToolsRef = useRef<Set<string>>(new Set());
   const processingClientToolsRef = useRef(false);
+  const nativeApprovalPromptedRef = useRef<Set<string>>(new Set());
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const atBottomRef = useRef(true);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [nativeApprovalInFlight, setNativeApprovalInFlight] = useState(false);
 
   const activeThread = useMemo(
     () => threads.find((thread) => thread.threadId === activeThreadId),
@@ -671,6 +674,11 @@ export function KnuthIMApp() {
     }
     return { baseUrl, headers: {} };
   }, [baseUrl, desktopConnection]);
+
+  useEffect(() => {
+    activeThreadIdRef.current = activeThreadId;
+    nativeApprovalPromptedRef.current.clear();
+  }, [activeThreadId]);
 
   const canResume =
     activeThread?.status === "waiting_approval" ||
@@ -1755,34 +1763,137 @@ export function KnuthIMApp() {
     void runStream({ threadId: activeThreadId, messages: [] });
   };
 
-  const decide = useCallback(
-    async (approval: ApprovalView, decision: "approved" | "denied") => {
-      const decisionStatus: TimelineStatus =
-        decision === "approved" ? "approved" : "denied";
-      try {
-        await resolveApproval(agentConnection, approval.approvalId, decision);
-      } catch (err) {
-        setError(String(err));
-        return;
+  const syncPendingApprovals = useCallback(
+    async (threadId: string) => {
+      const pending = await fetchPendingApprovals(agentConnection, threadId);
+      const views = pending.map(approvalToView);
+      if (activeThreadIdRef.current !== threadId) {
+        return views;
       }
-      setApprovals((current) =>
-        current.filter((item) => item.approvalId !== approval.approvalId),
-      );
+      const pendingIds = new Set(views.map((item) => item.approvalId));
+      setApprovals(views);
       setTimelineItems((current) =>
-        current.map((item) =>
-          item.approvalId === approval.approvalId
-            ? {
-                ...item,
-                label: decision === "approved" ? "Approved" : "Denied",
-                status: decisionStatus,
-              }
-            : item,
+        appendApprovalItems(
+          current.map((item) =>
+            item.kind === "approval" &&
+            item.status === "waiting" &&
+            item.approvalId &&
+            !pendingIds.has(item.approvalId)
+              ? { ...item, label: "Resolved elsewhere", status: "done" as const }
+              : item,
+          ),
+          views,
         ),
       );
-      await runStream({ threadId: activeThreadId, messages: [] });
+      return views;
     },
-    [activeThreadId, agentConnection, runStream],
+    [agentConnection],
   );
+
+  const finishApprovalResolution = useCallback(
+    async (
+      threadId: string,
+      approval: ApprovalView,
+      decision: "approved" | "denied",
+    ) => {
+      if (activeThreadIdRef.current === threadId) {
+        const decisionStatus: TimelineStatus =
+          decision === "approved" ? "approved" : "denied";
+        setTimelineItems((current) =>
+          current.map((item) =>
+            item.approvalId === approval.approvalId
+              ? {
+                  ...item,
+                  label: decision === "approved" ? "Approved" : "Denied",
+                  status: decisionStatus,
+                }
+              : item,
+          ),
+        );
+      }
+      const pending = await syncPendingApprovals(threadId);
+      if (
+        pending.length === 0 &&
+        activeThreadIdRef.current === threadId
+      ) {
+        await runStream({ threadId, messages: [] });
+      } else {
+        void refresh();
+      }
+    },
+    [refresh, runStream, syncPendingApprovals],
+  );
+
+  const decide = useCallback(
+    async (approval: ApprovalView, decision: "approved" | "denied") => {
+      const threadId = activeThreadIdRef.current;
+      if (!threadId) {
+        return;
+      }
+      try {
+        await resolveApproval(agentConnection, approval.approvalId, decision);
+        await finishApprovalResolution(threadId, approval, decision);
+      } catch (err) {
+        setError(String(err));
+      }
+    },
+    [agentConnection, finishApprovalResolution],
+  );
+
+  useEffect(() => {
+    const requestNativeApproval = window.knuthDesktop?.requestNativeApproval;
+    if (
+      !requestNativeApproval ||
+      !activeThreadId ||
+      running ||
+      nativeApprovalInFlight
+    ) {
+      return;
+    }
+    const approval = approvals.find(
+      (item) => !nativeApprovalPromptedRef.current.has(item.approvalId),
+    );
+    if (!approval) {
+      return;
+    }
+
+    const threadId = activeThreadId;
+    nativeApprovalPromptedRef.current.add(approval.approvalId);
+    setNativeApprovalInFlight(true);
+    void requestNativeApproval({
+      threadId,
+      approvalId: approval.approvalId,
+    })
+      .then(async (result) => {
+        if (result.status === "resolved") {
+          await finishApprovalResolution(threadId, approval, result.decision);
+          return;
+        }
+        if (
+          (result.status === "stale" || result.status === "conflict") &&
+          activeThreadIdRef.current === threadId
+        ) {
+          await syncPendingApprovals(threadId);
+          void refresh();
+        }
+      })
+      .catch((err) => {
+        if (activeThreadIdRef.current === threadId) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        setNativeApprovalInFlight(false);
+      });
+  }, [
+    activeThreadId,
+    approvals,
+    finishApprovalResolution,
+    nativeApprovalInFlight,
+    refresh,
+    running,
+    syncPendingApprovals,
+  ]);
 
   return (
     <div className="app">

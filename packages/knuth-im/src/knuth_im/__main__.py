@@ -21,6 +21,7 @@ class ServerConfig:
     db_path: Path | None
     workspace: Path | None
     auth_token: str | None
+    native_approval_token: str | None
     env_file: Path | None
 
 
@@ -80,6 +81,11 @@ def parse_server_config(argv: Sequence[str] | None = None) -> ServerConfig:
         help="Optional local API bearer token for sidecar-managed backends.",
     )
     parser.add_argument(
+        "--native-approval-token",
+        default=os.environ.get("KNUTH_IM_NATIVE_APPROVAL_TOKEN"),
+        help="Optional host-only token proving a system-native approval decision.",
+    )
+    parser.add_argument(
         "--env-file",
         default=env_args.env_file,
         help="Path to a dotenv-style config file. Defaults to .env.",
@@ -96,6 +102,7 @@ def parse_server_config(argv: Sequence[str] | None = None) -> ServerConfig:
         db_path=_absolute_path(args.db_path),
         workspace=workspace,
         auth_token=args.auth_token or None,
+        native_approval_token=args.native_approval_token or None,
         env_file=_absolute_path(args.env_file),
     )
 
@@ -111,6 +118,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             tool_providers=[client_tool_provider],
         ),
         auth_token=config.auth_token,
+        native_approval_token=config.native_approval_token,
         client_tool_provider=client_tool_provider,
     )
     uvicorn.run(app, host=config.host, port=config.port)

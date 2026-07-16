@@ -54,6 +54,10 @@ client tool 默认属于 unknown/untrusted binding，先产生 durable approval�
 固定能力 `present_ui` 是例外：host policy 只允许其经过 schema 验证的声明式 v1 payload，
 不需要先显示审批卡，但仍等待真实用户交互结果。
 
+`POST /approve` 普通请求固定记录 `web:user`。Electron sidecar 另用不暴露给 renderer 的
+`X-Knuth-Native-Approval-Token` 认证 `native:user`；request body 不能选择 actor。两者都只
+解决 durable approval，不隐式打开 `/agent`；相同决定重试返回首个结果，冲突决定返回 409。
+
 ## `present_ui` v1
 
 参数固定为：
