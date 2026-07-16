@@ -92,6 +92,10 @@ digest 随 `tool.batch_planned` 持久化并进入 invocation 投影；proposal�
 由 runner 编译成 append-only projection events。稳定前缀走 `SystemSectionProvider`；
 结构化消息变化走 middleware。
 
+skill watcher 属于 host lifespan，不属于 `RunSession`。AG-UI 和 CLI 在各自进程生命周期内
+只启动一个 watcher；watcher 只把 `SkillManager` 标记为 dirty，实际 catalog refresh 仍在
+下一次模型请求的安全点完成。因此空闲期间也能发现 skill 变化，并发 run 不会重复扫描目录。
+
 ## 工具、审批与 artifact
 
 `ToolProvider` 拥有工具集合，`ToolRegistry` 注册 provider 并构造内部

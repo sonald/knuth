@@ -34,6 +34,8 @@ AgentRuntime
 SSE 断开只取消订阅，不终止 live invocation。生命周期语义见
 [ADR-013](../../docs/decisions/ADR-013-agui-live-invocation-lifecycle.md)；cursor、反压与 attach
 语义见 [ADR-016](../../docs/decisions/ADR-016-durable-event-feed-and-live-reattach.md)。
+FastAPI lifespan 同时持有 `AgentRuntime.host_lifespan()`，因此 skill watcher 是进程级服务，
+不会随每个 SSE invocation 重复启动。
 
 普通浏览器订阅不会反压 agent。subscriber 队列满时只关闭该连接，产品流发送
 `knuth.subscription_overflow {afterSeq}`，前端按 cursor 自动 attach；durable event 不丢，

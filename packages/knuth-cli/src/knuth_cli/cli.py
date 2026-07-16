@@ -4,6 +4,7 @@ import json
 import mimetypes
 import sys
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from pathlib import Path
 
 import anyio
@@ -307,7 +308,9 @@ async def async_main(
         parser.error(f"unknown command: {args.command}")
         return 1
     try:
-        return await handler(runtime, args)
+        lifespan = getattr(runtime, "host_lifespan", None)
+        async with lifespan() if lifespan is not None else nullcontext(runtime):
+            return await handler(runtime, args)
     except KeyError as exc:
         sys.stderr.write(f"error: unknown run or approval id: {exc.args[0]}\n")
         return 1

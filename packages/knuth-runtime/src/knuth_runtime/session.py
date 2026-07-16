@@ -86,10 +86,6 @@ class RunSession:
                 anyio.create_task_group()
             )
             self._observation = LiveRuntimeObservation(self._task_group)
-            if self._services.skill_hot_reload_service is not None:
-                self._task_group.start_soon(
-                    self._services.skill_hot_reload_service.run
-                )
             for listener in self._initial_listeners:
                 await self._observation.add_listener(listener)
             await self._prepare_run_id()

@@ -1127,6 +1127,42 @@ def _build_runtime(client, section_providers=None, message_middlewares=None):
 
 
 class EventDrivenRuntimeTests(unittest.TestCase):
+    def test_skill_watcher_is_owned_by_host_lifespan_not_run_sessions(self) -> None:
+        class CountingWatcher:
+            def __init__(self) -> None:
+                self.starts = 0
+                self.started = anyio.Event()
+                self.stopped = False
+
+            async def run(self) -> None:
+                self.starts += 1
+                self.started.set()
+                try:
+                    await anyio.sleep_forever()
+                finally:
+                    self.stopped = True
+
+        async def scenario():
+            runtime = _build_runtime(
+                ScriptedInferenceClient(
+                    [InferenceMessage(role=InferenceRole.ASSISTANT, content="done")]
+                )
+            )
+            watcher = CountingWatcher()
+            runtime._services.skill_hot_reload_service = watcher
+
+            await runtime.run_once("before host")
+            self.assertEqual(watcher.starts, 0)
+            async with runtime.host_lifespan():
+                await watcher.started.wait()
+                await runtime.run_once("first")
+                await runtime.run_once("second")
+                self.assertEqual(watcher.starts, 1)
+            return watcher
+
+        watcher = anyio.run(scenario)
+        self.assertTrue(watcher.stopped)
+
     def test_entry_event_groups_roll_back_on_injected_failure(self) -> None:
         class FailingLedger(MemoryRunLedger):
             def __init__(self) -> None:

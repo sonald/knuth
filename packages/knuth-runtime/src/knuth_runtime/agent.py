@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterable
+from collections.abc import AsyncIterator, Iterable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 import tempfile
 from typing import Literal
+
+import anyio
 
 from knuth.core.events import (
     InferenceGenerationCompleted,
@@ -158,6 +161,18 @@ class AgentRuntime:
         self._services = services
         self._inference_config = inference_config
         self._default_listeners = tuple(default_listeners)
+
+    @asynccontextmanager
+    async def host_lifespan(self) -> AsyncIterator[AgentRuntime]:
+        """Run process-scoped services once for the owning host lifetime."""
+        async with anyio.create_task_group() as task_group:
+            service = self._services.skill_hot_reload_service
+            if service is not None:
+                task_group.start_soon(service.run)
+            try:
+                yield self
+            finally:
+                task_group.cancel_scope.cancel()
 
     async def run_once(
         self, prompt: str, *, images: Iterable[UserImageInput] = ()

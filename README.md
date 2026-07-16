@@ -313,6 +313,8 @@ Knuth 可以把本地 skill 暴露成一个工具。默认搜索这两个目录�
 ```
 
 每个 skill 是一个目录，里面放 `SKILL.md`。目录名需要和 skill 名一致。Runtime 会读取这些 skills，并把 catalog 提供给模型。
+CLI 与 AG-UI host 会在整个进程生命周期内启动一次 skill watcher；自行嵌入 runtime 的长期
+运行 host 应使用 `async with runtime.host_lifespan():` 包住服务主循环。
 
 相关配置：
 

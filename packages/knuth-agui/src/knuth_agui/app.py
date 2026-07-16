@@ -344,13 +344,14 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # A host task group owns live sessions for the app's lifetime, so an SSE
         # disconnect only unsubscribes — the run keeps going here.
-        async with anyio.create_task_group() as tg:
-            manager.bind(tg)
-            try:
-                yield
-            finally:
-                await manager.shutdown()
-                tg.cancel_scope.cancel()
+        async with runtime.host_lifespan():
+            async with anyio.create_task_group() as tg:
+                manager.bind(tg)
+                try:
+                    yield
+                finally:
+                    await manager.shutdown()
+                    tg.cancel_scope.cancel()
 
     app = FastAPI(title="knuth-agui", version="0.2.0", lifespan=lifespan)
     app.add_middleware(
