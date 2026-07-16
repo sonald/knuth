@@ -271,6 +271,7 @@ def _default_rules() -> tuple[ToolPolicyRule, ...]:
     builtin = "knuth_toold.builtins.BuiltinToolProvider:builtin"
     skills = "knuth_toold.skills.SkillToolProvider:skills"
     cli = "knuth_cli.tools.CliToolProvider:knuth-cli"
+    agui_client = "knuth_agui.client_tools.AGUIClientToolProvider:agui-client"
     return (
         ToolPolicyRule(
             builtin,
@@ -337,6 +338,14 @@ def _default_rules() -> tuple[ToolPolicyRule, ...]:
             ToolRisk.MEDIUM,
             "CLI file edits require user approval",
             auto_eligible=True,
+        ),
+        ToolPolicyRule(
+            agui_client,
+            "present_ui",
+            ToolCallDecision.ALLOWED,
+            ToolEffect.READ,
+            ToolRisk.LOW,
+            "present_ui only displays host-validated declarative UI and waits for input",
         ),
     )
 

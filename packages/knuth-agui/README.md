@@ -51,6 +51,38 @@ AG-UI client tools 通过 host 注册的 `AGUIClientToolProvider` 按 run 隔离
 `knuth.tool_result_required` 只负责唤醒前端；刷新、切换会话或进程重启后以前述只读端点为准。
 client tool 默认属于 unknown/untrusted binding，先产生 durable approval；批准并显式继续
 `/agent` 后才进入 `WAITING_TOOL_RESULT`。Web resolution 固定记录 actor `web:user`。
+固定能力 `present_ui` 是例外：host policy 只允许其经过 schema 验证的声明式 v1 payload，
+不需要先显示审批卡，但仍等待真实用户交互结果。
+
+## `present_ui` v1
+
+参数固定为：
+
+```json
+{
+  "schema_version": 1,
+  "title": "Choose a path",
+  "components": [
+    {"type": "markdown", "markdown": "Review the options."},
+    {"type": "action", "action_id": "continue", "label": "Continue"}
+  ]
+}
+```
+
+`components` 为 1～24 个扁平组件，支持 `text`、`markdown`、`card`、`table`、`form`、
+`action` 和当前 run 的 `artifact` 引用；必须至少有一个 `form` 或 `action`。schema 对字段
+长度、表格行列、表单字段和 identifier 都有上限，完整 canonical args 另有 64 KiB 限制，
+renderer 再做同等验证。v1 不接受任意 HTML/JS、组件 import 或外部副作用声明。
+
+交互结果只有两种：
+
+```json
+{"kind": "action", "action_id": "continue"}
+{"kind": "form_submit", "form_id": "settings", "values": {"mode": "safe"}}
+```
+
+pending UI 与其他 client tool 一样从 `/threads/{threadId}/tool-requests` 恢复，不依赖
+transient CUSTOM event。
 
 ## 测试
 

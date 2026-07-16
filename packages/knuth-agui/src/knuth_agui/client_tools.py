@@ -16,6 +16,8 @@ from knuth_toold import (
     ToolRuntimeContext,
 )
 
+from knuth_agui.present_ui import present_ui_manifest
+
 _TOOL_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,80}$")
 _EMPTY_OBJECT_SCHEMA = {"type": "object", "properties": {}}
 
@@ -104,7 +106,7 @@ class AGUIClientToolProvider:
 
 
 def create_agui_client_tool_provider() -> AGUIClientToolProvider:
-    return AGUIClientToolProvider()
+    return AGUIClientToolProvider([present_ui_manifest()])
 
 
 def manifests_from_agui(tools: Any) -> list[ToolManifest]:

@@ -249,6 +249,78 @@ class _ScriptedClientToolClient:
         )
 
 
+class _ScriptedPresentUIClient:
+    model = "scripted-present-ui-model"
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.seen_tool_names: list[list[str]] = []
+
+    async def stream(self, messages, tools, config, runtime=None):
+        self.calls += 1
+        self.seen_tool_names.append(
+            [name for tool in tools if (name := _tool_name(tool)) is not None]
+        )
+        gen = f"present-ui-gen-{self.calls}"
+        from knuth.core.events import InferenceGenerationStarted
+
+        yield InferenceGenerationStarted(
+            generation_id=gen, seq=1, run_id=config.run_id, model=self.model
+        )
+        if self.calls == 1:
+            yield InferenceGenerationCompleted(
+                generation_id=gen,
+                seq=2,
+                run_id=config.run_id,
+                message=InferenceMessage(
+                    role=InferenceRole.ASSISTANT,
+                    content="",
+                    tool_calls=[
+                        CoreToolCall(
+                            tool_call_id="present-ui-call-1",
+                            name="present_ui",
+                            arguments={
+                                "schema_version": 1,
+                                "title": "Choose a path",
+                                "components": [
+                                    {
+                                        "type": "card",
+                                        "title": "Safe UI",
+                                        "body": "No arbitrary HTML.",
+                                    },
+                                    {
+                                        "type": "action",
+                                        "action_id": "continue",
+                                        "label": "Continue",
+                                    },
+                                ],
+                            },
+                        )
+                    ],
+                ),
+            )
+            return
+
+        tool_result = next(
+            (
+                message.content or ""
+                for message in reversed(messages)
+                if message.role == InferenceRole.TOOL_RESULT
+            ),
+            "",
+        )
+        answer = f"UI result received: {tool_result}"
+        yield InferenceContentDelta(
+            generation_id=gen, seq=2, run_id=config.run_id, delta=answer
+        )
+        yield InferenceGenerationCompleted(
+            generation_id=gen,
+            seq=3,
+            run_id=config.run_id,
+            message=InferenceMessage(role=InferenceRole.ASSISTANT, content=answer),
+        )
+
+
 class _ScriptedMixedToolClient:
     """Request local, client, then local tools in one ordered batch."""
 
@@ -380,6 +452,18 @@ class AGUIM2Tests(unittest.TestCase):
 
     def _client_tool_runtime(self):
         scripted_client = _ScriptedClientToolClient()
+        client_tool_provider = create_agui_client_tool_provider()
+        runtime = build_memory_runtime(
+            inference_client=scripted_client,
+            inference_config=InferenceConfig(),
+            ledger=MemoryRunLedger(),
+            tool_providers=[client_tool_provider],
+            include_default_tools=False,
+        )
+        return runtime, scripted_client, client_tool_provider
+
+    def _present_ui_runtime(self):
+        scripted_client = _ScriptedPresentUIClient()
         client_tool_provider = create_agui_client_tool_provider()
         runtime = build_memory_runtime(
             inference_client=scripted_client,
@@ -973,7 +1057,11 @@ class AGUIM2Tests(unittest.TestCase):
             "browser_context",
             [name for tool in global_tools if (name := _tool_name(tool)) is not None],
         )
-        self.assertFalse(client_tool_provider.has_tools)
+        self.assertIn(
+            "present_ui",
+            [name for tool in global_tools if (name := _tool_name(tool)) is not None],
+        )
+        self.assertTrue(client_tool_provider.has_tools)
         events = anyio.run(runtime.events, run_id)
         self.assertEqual(
             len(
@@ -986,6 +1074,66 @@ class AGUIM2Tests(unittest.TestCase):
             ),
             1,
         )
+
+    def test_present_ui_is_fixed_safe_client_tool_and_resumes_from_action(self) -> None:
+        runtime, scripted_client, client_tool_provider = self._present_ui_runtime()
+        app = create_app(runtime, client_tool_provider=client_tool_provider)
+        run_id = "run_present_ui_1"
+        with TestClient(app) as client:
+            first = self._post_agent(
+                client,
+                {
+                    "threadId": run_id,
+                    "messages": [{"role": "user", "content": "show choices"}],
+                    "tools": [],
+                },
+            )
+            self.assertIn("present_ui", scripted_client.seen_tool_names[0])
+            self.assertFalse(
+                any(
+                    event["type"] == "CUSTOM"
+                    and event["name"] == "knuth.approval_requested"
+                    for event in first
+                )
+            )
+            required = next(
+                event
+                for event in first
+                if event["type"] == "CUSTOM"
+                and event["name"] == "knuth.tool_result_required"
+            )
+            self.assertEqual(required["value"]["toolName"], "present_ui")
+            pending = client.get(f"/threads/{run_id}/tool-requests").json()
+            self.assertEqual(
+                pending["requests"][0]["args"]["schema_version"],
+                1,
+            )
+            self.assertEqual(
+                pending["requests"][0]["args"]["components"][1]["action_id"],
+                "continue",
+            )
+
+            submitted = client.post(
+                "/tool_result",
+                json={
+                    "runId": run_id,
+                    "toolCallId": "present-ui-call-1",
+                    "result": {"kind": "action", "action_id": "continue"},
+                },
+            )
+            self.assertEqual(submitted.status_code, 200, submitted.text)
+            resumed = self._post_agent(
+                client,
+                {"threadId": run_id, "messages": [], "tools": []},
+            )
+
+        answer = "".join(
+            event.get("delta", "")
+            for event in resumed
+            if event["type"] == "TEXT_MESSAGE_CONTENT"
+        )
+        self.assertIn('"action_id":"continue"', answer)
+        self.assertEqual(scripted_client.calls, 2)
 
     def test_mixed_tool_batch_waits_in_plan_order(self) -> None:
         with tempfile.TemporaryDirectory() as workspace:

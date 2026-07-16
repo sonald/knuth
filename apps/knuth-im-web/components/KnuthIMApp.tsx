@@ -46,6 +46,12 @@ import type {
   KnuthDesktopSettingsInput,
 } from "../types/knuth-desktop";
 import {
+  PresentUI,
+  PresentUIRequest,
+  PresentUIResult,
+  parsePresentUIRequest,
+} from "./PresentUI";
+import {
   AGUIEvent,
   AgentConnection,
   ClientToolRequest,
@@ -71,6 +77,7 @@ type TimelineKind =
   | "assistant"
   | "thinking"
   | "tool"
+  | "ui"
   | "approval"
   | "error"
   | "context";
@@ -492,17 +499,32 @@ function appendClientToolItems(
   requests: ClientToolRequest[],
 ): TimelineItem[] {
   return requests.reduce(
-    (current, request) =>
-      upsertItem(current, {
-        id: `tool_${request.toolCallId}`,
-        kind: "tool",
-        title: request.toolName,
-        label: "Client",
-        body: request.toolName,
-        args: formatJsonish(request.args),
-        status: "waiting",
-        toolCallId: request.toolCallId,
-      }),
+    (current, request) => {
+      const presentUI = parsePresentUIRequest(request);
+      return upsertItem(
+        current,
+        presentUI
+          ? {
+              id: `tool_${request.toolCallId}`,
+              kind: "ui",
+              title: presentUI.args.title ?? "Interactive UI",
+              label: "Input required",
+              status: "waiting",
+              toolCallId: request.toolCallId,
+              raw: presentUI,
+            }
+          : {
+              id: `tool_${request.toolCallId}`,
+              kind: "tool",
+              title: request.toolName,
+              label: "Client",
+              body: request.toolName,
+              args: formatJsonish(request.args),
+              status: "waiting",
+              toolCallId: request.toolCallId,
+            },
+      );
+    },
     items,
   );
 }
@@ -1163,19 +1185,13 @@ export function KnuthIMApp() {
               toolName: value.toolName,
               args: value.args ?? {},
             };
+            const presentUI = parsePresentUIRequest(request);
             setTimelineItems((current) =>
-              upsertItem(current, {
-                id: `tool_${request.toolCallId}`,
-                kind: "tool",
-                title: request.toolName,
-                label: "Client",
-                body: request.toolName,
-                args: formatJsonish(request.args),
-                timestamp: nowTime(),
-                status: "waiting",
-                toolCallId: request.toolCallId,
-              }),
+              appendClientToolItems(current, [request]),
             );
+            if (presentUI) {
+              break;
+            }
             setClientToolQueue((current) => {
               const key = clientToolKey(request);
               if (
@@ -1316,6 +1332,59 @@ export function KnuthIMApp() {
       }
     },
     [agentConnection, applyEvent, refresh],
+  );
+
+  const submitPresentUI = useCallback(
+    async (request: PresentUIRequest, result: PresentUIResult) => {
+      const key = clientToolKey(request);
+      if (submittedClientToolsRef.current.has(key)) {
+        return;
+      }
+      submittedClientToolsRef.current.add(key);
+      setTimelineItems((current) =>
+        current.map((item) =>
+          item.id === `tool_${request.toolCallId}`
+            ? { ...item, label: "Submitting", status: "running" as const }
+            : item,
+        ),
+      );
+      try {
+        await submitToolResult(agentConnection, {
+          runId: request.runId,
+          toolCallId: request.toolCallId,
+          outcome: "succeeded",
+          result,
+        });
+      } catch (err) {
+        submittedClientToolsRef.current.delete(key);
+        setTimelineItems((current) =>
+          current.map((item) =>
+            item.id === `tool_${request.toolCallId}`
+              ? { ...item, label: "Retry", status: "waiting" as const }
+              : item,
+          ),
+        );
+        setError(err instanceof Error ? err.message : String(err));
+        return;
+      }
+      setTimelineItems((current) =>
+        current.map((item) =>
+          item.id === `tool_${request.toolCallId}`
+            ? {
+                ...item,
+                label: "Submitted",
+                status: "done" as const,
+                result: renderContent(result),
+              }
+            : item,
+        ),
+      );
+      await runStream({
+        threadId: request.threadId || request.runId,
+        messages: [],
+      });
+    },
+    [agentConnection, runStream],
   );
 
   useEffect(() => {
@@ -1609,7 +1678,11 @@ export function KnuthIMApp() {
       for (const request of pendingToolRequests) {
         submittedClientToolsRef.current.delete(clientToolKey(request));
       }
-      setClientToolQueue(pendingToolRequests);
+      setClientToolQueue(
+        pendingToolRequests.filter(
+          (request) => parsePresentUIRequest(request) === null,
+        ),
+      );
       setTimelineItems(
         appendClientToolItems(
           appendApprovalItems(
@@ -2076,6 +2149,8 @@ export function KnuthIMApp() {
                   }
                   running={running}
                   onDecide={decide}
+                  endpoint={agentConnection}
+                  onPresentUI={submitPresentUI}
                 />
               ))}
               {error ? (
@@ -2239,11 +2314,15 @@ function TranscriptItem({
   approval,
   running,
   onDecide,
+  endpoint,
+  onPresentUI,
 }: {
   item: TimelineItem;
   approval: ApprovalView | undefined;
   running: boolean;
   onDecide: (approval: ApprovalView, decision: "approved" | "denied") => void;
+  endpoint: AgentConnection;
+  onPresentUI: (request: PresentUIRequest, result: PresentUIResult) => void;
 }) {
   switch (item.kind) {
     case "user":
@@ -2318,6 +2397,27 @@ function TranscriptItem({
           <ToolCard item={item} />
         </div>
       );
+
+    case "ui": {
+      const request = parsePresentUIRequest(item.raw as ClientToolRequest);
+      return (
+        <div className="turn">
+          {request ? (
+            <PresentUI
+              request={request}
+              endpoint={endpoint}
+              disabled={running || item.status !== "waiting"}
+              onSubmit={(result) => onPresentUI(request, result)}
+            />
+          ) : (
+            <div className="errorMsg">
+              <AlertTriangle size={16} />
+              <span>Invalid present_ui payload</span>
+            </div>
+          )}
+        </div>
+      );
+    }
 
     case "approval":
       return (

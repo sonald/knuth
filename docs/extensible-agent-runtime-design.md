@@ -1072,7 +1072,7 @@ ledger 实现、middleware patch、projection writer、interrupt controller 等�
 
 - skill watcher host 化（已实现）；
 - AG-UI tool argument delta（已实现）；
-- `present_ui`（args 内 `schema_version: 1`）；
+- `present_ui`（args 内 `schema_version: 1`，已实现）；
 - native approval adapter；
 - foreground delegate child run。
 

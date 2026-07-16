@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
+from pydantic import Field
+
 from knuth.core.artifacts import ArtifactSink
 from knuth.core.interrupts import InterruptSignal
 from knuth.core.invocations import (
@@ -30,6 +32,7 @@ class ToolManifest(KnuthModel):
     risk: ToolRisk = ToolRisk.LOW
     effect: ToolEffect = ToolEffect.READ
     timeout_s: float | None = None
+    max_arguments_bytes: int | None = Field(default=None, gt=0)
     provider: str = "builtin"
 
     def to_func_spec(self) -> dict[str, Any]:

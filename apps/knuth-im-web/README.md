@@ -6,6 +6,9 @@ Knuth IM 的 Next.js timeline UI 与 Electron 桌面壳。前端通过 `@ag-ui/c
 宿主 policy 配置。
 切回 `WAITING_TOOL_RESULT` 会话时，前端从 ledger 投影恢复 client-tool request，提交结果后
 显式恢复同一个 run；SSE 通知丢失不会把会话永久留在等待态。
+内置 `present_ui` renderer 只渲染 v1 声明式 text/markdown/card/table/form/action/artifact
+组件。刷新或切换会话后从 open batch 恢复；表单和按钮只提交结构化 tool result，不执行
+模型提供的 HTML、JavaScript、网络或文件操作。
 切回 `RUNNING` 会话时，前端先加载带 `lastSeq` 的 canonical history，再以 observation-only
 attach 补齐 cursor gap 并继续 live tail。慢连接溢出后自动用服务端返回的最后 durable cursor
 重连；旧 thread 的迟到 SSE/finally 由 generation 隔离，不能覆盖当前会话状态。

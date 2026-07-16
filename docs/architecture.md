@@ -103,6 +103,9 @@ skill watcher 属于 host lifespan，不属于 `RunSession`。AG-UI 和 CLI 在�
 稳定 `binding_revision`；未提供者使用进程内 volatile revision，因此进程内可以执行，跨进程
 恢复会 fail closed。内置、CLI、skill 与 AG-UI provider 提供稳定 revision，其中 skill digest
 包含实际正文。
+manifest 可为确有需要的工具声明 `max_arguments_bytes`；broker 在 JSON Schema 前按冻结
+manifest 检查 canonical args，超限产生 model-visible `payload_too_large`，不会进入 provider。
+当前唯一消费者是 `present_ui` 的 64 KiB 总 payload 上限。
 
 工具描述、执行 binding 与权限事实互相分离。provider manifest 的 `effect/risk` 不是默认授权
 输入；宿主 `PolicyEngine` 以精确 `provider_identity + tool_name` 规则输出可信 decision、
@@ -143,6 +146,11 @@ cursor reattach。详见 ADR-016。
 `TOOL_CALL_START/ARGS/END`，IM 在 JSON 尚未闭合时直接显示原始参数片段；durable
 `tool.batch_planned` 仍是丢失 transient delta 或历史 replay 时的 canonical fallback。工具
 只有在完整 JSON 严格解析、schema/policy/approval 通过后才会执行。
+AG-UI host 固定提供 `present_ui` client tool。v1 参数只接受有界的声明式组件列表，并要求
+至少一个 form/action；它不会执行模型生成的 HTML/JavaScript，也不能直接声明
+filesystem/network/shell 副作用。调用进入普通 `WAITING_TOOL_RESULT`，刷新或切回会话后从
+open batch 恢复；用户 action/form submit 作为原 `tool_call_id` 的结构化 external result
+提交，再显式 resume。
 
 ## 明确未实现
 

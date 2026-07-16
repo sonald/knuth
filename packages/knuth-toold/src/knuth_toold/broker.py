@@ -200,6 +200,34 @@ class ToolBroker:
             )
         self._require_planned_binding(invocation, binding)
         manifest = binding.manifest
+        if manifest.max_arguments_bytes is not None:
+            arguments_bytes = len(
+                json.dumps(
+                    invocation.args,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            )
+            if arguments_bytes > manifest.max_arguments_bytes:
+                return ToolProposal(
+                    tool_name=invocation.tool_name,
+                    decision=ToolCallDecision.DENIED,
+                    effect=ToolEffect.DANGEROUS,
+                    risk=ToolRisk.HIGH,
+                    decision_source="schema",
+                    decision_reason="arguments exceed the frozen tool payload limit",
+                    policy_digest=_audit_digest("frozen_payload_limit:v1"),
+                    binding_digest=binding.digest,
+                    error=ErrorInfo(
+                        code="payload_too_large",
+                        message=(
+                            f"tool arguments are {arguments_bytes} bytes; limit is "
+                            f"{manifest.max_arguments_bytes} bytes"
+                        ),
+                        retryable=True,
+                    ),
+                )
         try:
             validate(instance=invocation.args, schema=manifest.parameters)
         except ValidationError as exc:
