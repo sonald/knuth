@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
 from uuid import uuid4
 
 from knuth.core.events import (
@@ -81,6 +80,10 @@ _TOOL_INTERRUPT_NOTICE = (
     "The previous turn was stopped by the user while tools were running."
     " The tool observations above reflect what happened; do not silently retry"
     " the stopped actions — wait for the user's next instruction."
+)
+
+_UNKNOWN_PAUSE_REASON = (
+    "unknown_tool_outcome: resolve with `knuth resolve <tool_call_id>`"
 )
 
 
@@ -430,22 +433,21 @@ async def _run_step(
     return None
 
 
-async def settle_crashed_invocations(
-    emit: Callable[..., Awaitable[object]],
+def crashed_invocation_settlement_drafts(
     batch: OpenToolBatch,
-    after_completion: Callable[[], Awaitable[object]] | None = None,
-) -> tuple[int, int]:
+) -> tuple[list[DurableRuntimeEventDraft], int, int]:
     """Crash recovery, split by effect (design §5.2): retryable effects fail
     loudly so the model can retry; external writes may have happened and
     become UNKNOWN pending human resolution.
 
-    Returns ``(failed, unknown)`` counts. Shared by the loop's in-batch
-    recovery and the explicit ``recover`` control surface.
+    Returns ``(drafts, failed, unknown)`` without writing. The caller owns the
+    transaction that also records the resulting pause when UNKNOWN is present.
     """
+    drafts: list[DurableRuntimeEventDraft] = []
     failed = unknown = 0
     for inv in batch.by_status(ToolInvocationStatus.RUNNING):
         if inv.effect in EXTERNAL_EFFECTS:
-            await emit(
+            drafts.append(
                 ToolInvocationMarkedUnknownDraft(
                     tool_call_id=inv.tool_call_id,
                     reason="runtime crashed while the tool was running;"
@@ -454,7 +456,7 @@ async def settle_crashed_invocations(
             )
             unknown += 1
         else:
-            await emit(
+            drafts.append(
                 ToolInvocationCompletedDraft(
                     tool_call_id=inv.tool_call_id,
                     tool_name=inv.tool_name,
@@ -463,10 +465,8 @@ async def settle_crashed_invocations(
                     tool_status="crashed",
                 )
             )
-            if after_completion is not None:
-                await after_completion()
             failed += 1
-    return failed, unknown
+    return drafts, failed, unknown
 
 
 async def _drive_open_batch(
@@ -480,11 +480,15 @@ async def _drive_open_batch(
     batch = state.open_batch
     assert batch is not None
 
-    await settle_crashed_invocations(
-        invocation.emit,
-        batch,
-        lambda: _run_after_tool_result_committed(invocation),
-    )
+    crash_drafts, failed, unknown = crashed_invocation_settlement_drafts(batch)
+    if crash_drafts:
+        if unknown:
+            crash_drafts.append(RunPausedDraft(reason=_UNKNOWN_PAUSE_REASON))
+        await invocation.emit_many(crash_drafts)
+        if failed:
+            await _run_after_tool_result_committed(invocation)
+        if unknown:
+            return RunStatus.PAUSED
     if await _pause_at_safe_point(invocation, "before_tool_proposal"):
         return RunStatus.PAUSED
 
@@ -564,11 +568,7 @@ async def _drive_open_batch(
 
     # Unresolved UNKNOWN outcomes block the batch until a human resolves them.
     if batch.by_status(ToolInvocationStatus.UNKNOWN):
-        await invocation.emit(
-            RunPausedDraft(
-                reason="unknown_tool_outcome: resolve with `knuth resolve <tool_call_id>`",
-            )
-        )
+        await invocation.emit(RunPausedDraft(reason=_UNKNOWN_PAUSE_REASON))
         return RunStatus.PAUSED
 
     # Execute the approved calls serially in plan order, cooperating with the
@@ -607,17 +607,23 @@ async def _drive_open_batch(
         )
 
         if result.outcome == ToolExecutionOutcome.UNKNOWN:
-            # Indeterminate side effect: mark unknown, abandon the rest so a
-            # later resume cannot run a stopped turn's remaining tools, then let
-            # the UNKNOWN gate below pause for human recovery.
-            await invocation.emit(
+            # The unknown outcome, abandoned remainder, and pause are one
+            # recovery point; no crash can expose only part of this decision.
+            drafts: list[DurableRuntimeEventDraft] = [
                 ToolInvocationMarkedUnknownDraft(
                     tool_call_id=inv.tool_call_id,
                     reason=result.reason or "indeterminate tool outcome",
-                )
-            )
-            await _abandon_unstarted(invocation, approved[position + 1 :])
-            break
+                ),
+                *(
+                    _unknown_abandon_draft(item)
+                    for item in approved[position + 1 :]
+                ),
+                RunPausedDraft(reason=_UNKNOWN_PAUSE_REASON),
+            ]
+            await invocation.emit_many(drafts)
+            if len(drafts) > 2:
+                await _run_after_tool_result_committed(invocation)
+            return RunStatus.PAUSED
 
         completion = _completion_for(inv, result)
         if result.outcome == ToolExecutionOutcome.INTERRUPTED:
@@ -646,11 +652,7 @@ async def _drive_open_batch(
     batch = state.open_batch
     assert batch is not None
     if batch.by_status(ToolInvocationStatus.UNKNOWN):
-        await invocation.emit(
-            RunPausedDraft(
-                reason="unknown_tool_outcome: resolve with `knuth resolve <tool_call_id>`",
-            )
-        )
+        await invocation.emit(RunPausedDraft(reason=_UNKNOWN_PAUSE_REASON))
         return RunStatus.PAUSED
 
     await invocation.emit(ToolBatchClosedDraft(batch_id=batch.batch_id))
@@ -765,17 +767,17 @@ def _abandon_draft(inv: ToolInvocation) -> ToolInvocationCompletedDraft:
     )
 
 
-async def _abandon_unstarted(
-    invocation: RuntimeInvocation, unstarted: list[ToolInvocation]
-) -> None:
-    """Give unstarted invocations an interrupted observation (non-collapse path).
-
-    Used when the active tool is UNKNOWN: the batch cannot close cleanly, but
-    the remaining tools must still be abandoned so recovery never runs them.
-    """
-    for inv in unstarted:
-        await invocation.emit(_abandon_draft(inv))
-        await _run_after_tool_result_committed(invocation)
+def _unknown_abandon_draft(inv: ToolInvocation) -> ToolInvocationCompletedDraft:
+    return ToolInvocationCompletedDraft(
+        tool_call_id=inv.tool_call_id,
+        tool_name=inv.tool_name,
+        outcome="interrupted",
+        observation=(
+            f"Tool {inv.tool_name} was not executed because an earlier tool's"
+            " outcome is unknown; resolve that outcome before new work."
+        ),
+        tool_status="abandoned",
+    )
 
 
 async def _collapse_tool_interrupt(

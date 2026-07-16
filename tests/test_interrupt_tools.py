@@ -22,6 +22,7 @@ from knuth_runtime import MemoryRunLedger, build_memory_runtime
 from knuth_runtime.interrupts import InterruptController
 from knuth_runtime.policy import PolicyEngine
 from knuth_toold import (
+    AllowAllPolicy,
     ToolBroker,
     ToolExecutionResult,
     ToolManifest,
@@ -154,6 +155,25 @@ class _ReleasableTool:
         self.started.set()
         await self.release.wait()
         return ToolResult.success(content="finished")
+
+
+class _ImmediateUnknownTool:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    @property
+    def manifest(self) -> ToolManifest:
+        return ToolManifest(
+            name="uncertain_writer",
+            description="returns an indeterminate external-write outcome",
+            parameters={"type": "object", "properties": {}},
+            effect=ToolEffect.EXTERNAL_WRITE,
+            risk=ToolRisk.HIGH,
+        )
+
+    async def invoke(self, invocation, ctx: ToolRuntimeContext):
+        self.calls += 1
+        return ToolExecutionResult.unknown("provider lost the final acknowledgement")
 
 
 class _RaisingOnInterruptTool:
@@ -379,6 +399,84 @@ class LoopToolInterruptTests(unittest.TestCase):
             types.index("tool.invocation_completed"), types.index("run.paused")
         )
         self.assertLess(types.index("tool.batch_closed"), types.index("run.paused"))
+
+    def test_unknown_tool_collapse_is_atomic_and_abandons_remainder(self) -> None:
+        class RecordingLedger(MemoryRunLedger):
+            def __init__(self, fail_pause: bool) -> None:
+                super().__init__()
+                self.fail_pause = fail_pause
+                self.batches: list[list[str]] = []
+
+            async def apply_many(self, run_id, drafts):
+                batch = list(drafts)
+                self.batches.append([draft.type for draft in batch])
+                return await super().apply_many(run_id, batch)
+
+            def _apply_in_txn(
+                self, txn, run_id, draft, *, generated_fields=None
+            ):
+                if self.fail_pause and draft.type == "run.paused":
+                    raise RuntimeError("injected unknown-collapse failure")
+                return super()._apply_in_txn(
+                    txn,
+                    run_id,
+                    draft,
+                    generated_fields=generated_fields,
+                )
+
+        async def run_case(fail_pause: bool):
+            tool = _ImmediateUnknownTool()
+            ledger = RecordingLedger(fail_pause)
+            registry = ToolRegistry()
+            registry.add_provider(_Provider(tool))
+            runtime = build_memory_runtime(
+                inference_client=_TwoToolClient(tool.manifest.name),
+                inference_config=InferenceConfig(),
+                ledger=ledger,
+                tool_broker=ToolBroker(registry, AllowAllPolicy()),
+            )
+            error = None
+            async with runtime.start("go") as session:
+                try:
+                    result = await session.result()
+                except RuntimeError as exc:
+                    error = str(exc)
+                    result = None
+                run_id = session.run_id
+            state = await runtime.run_state(run_id)
+            events = await runtime.events(run_id)
+            first = await ledger.get_invocation("c1")
+            second = await ledger.get_invocation("c2")
+            collapse_batches = [
+                batch
+                for batch in ledger.batches
+                if "tool.invocation_marked_unknown" in batch
+            ]
+            return error, result, state, events, first, second, collapse_batches, tool.calls
+
+        failed = anyio.run(run_case, True)
+        self.assertIn("injected unknown-collapse failure", failed[0])
+        self.assertEqual(failed[2].run.status, RunStatus.RUNNING)
+        self.assertEqual(failed[4].status.value, "running")
+        self.assertEqual(failed[5].status.value, "approved")
+        self.assertNotIn("tool.invocation_marked_unknown", [e.type for e in failed[3]])
+        self.assertNotIn("run.paused", [e.type for e in failed[3]])
+
+        succeeded = anyio.run(run_case, False)
+        self.assertIsNone(succeeded[0])
+        self.assertEqual(succeeded[1].status, RunStatus.PAUSED)
+        self.assertEqual(succeeded[4].status.value, "unknown")
+        self.assertEqual(succeeded[5].status.value, "interrupted")
+        self.assertNotIn("tool.batch_closed", [e.type for e in succeeded[3]])
+        self.assertEqual(succeeded[7], 1)
+        self.assertEqual(
+            succeeded[6],
+            [[
+                "tool.invocation_marked_unknown",
+                "tool.invocation_completed",
+                "run.paused",
+            ]],
+        )
 
     def test_active_tool_interrupt_runs_redaction_checkpoint(self) -> None:
         big = "interrupted observation " + ("x" * 5000)

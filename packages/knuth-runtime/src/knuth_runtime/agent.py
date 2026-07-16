@@ -65,7 +65,7 @@ from knuth_runtime.skills import (
     SkillSystemSectionProvider,
 )
 from knuth_runtime.debug import DebugEventSink
-from knuth_runtime.loop import settle_crashed_invocations
+from knuth_runtime.loop import crashed_invocation_settlement_drafts
 from knuth_runtime.observation import RuntimeEventListener
 from knuth_runtime.policy import PolicyEngine
 from knuth_runtime.redaction import RegexSecretRedactor
@@ -539,51 +539,41 @@ class AgentRuntime:
             if run.status != RunStatus.RUNNING:
                 continue
             state = await ledger.run_state(run.id)
-
-            async def apply_event(draft, _run_id: str = run.id) -> None:
-                await ledger.apply(_run_id, draft)
-
             failed = unknown = 0
+            drafts = []
+            abandoned = []
             if state.open_batch is not None:
-                failed, unknown = await settle_crashed_invocations(
-                    apply_event,
-                    state.open_batch,
-                    lambda _run_id=run.id: self._run_after_tool_result_committed(
-                        _run_id
-                    ),
+                drafts, failed, unknown = crashed_invocation_settlement_drafts(
+                    state.open_batch
                 )
                 if abandon_unstarted:
-                    await self._abandon_unstarted_in_batch(
-                        apply_event,
-                        state.open_batch,
-                        lambda _run_id=run.id: self._run_after_tool_result_committed(
-                            _run_id
-                        ),
+                    abandoned = self._abandon_unstarted_in_batch(
+                        state.open_batch
                     )
-            await ledger.apply(
-                run.id,
-                RunPausedDraft(reason="recovered after crash; resume to continue"),
+                    drafts.extend(abandoned)
+            drafts.append(
+                RunPausedDraft(reason="recovered after crash; resume to continue")
             )
+            await ledger.apply_many(run.id, drafts)
+            if failed or abandoned:
+                await self._run_after_tool_result_committed(run.id)
             reports.append(
                 CrashRecoveryReport(run_id=run.id, failed=failed, unknown=unknown)
             )
         return reports
 
     @staticmethod
-    async def _abandon_unstarted_in_batch(
-        apply_event, batch, after_completion=None
-    ) -> None:
-        from knuth.core.invocations import ToolInvocationStatus
-
+    def _abandon_unstarted_in_batch(batch) -> list[ToolInvocationCompletedDraft]:
         unstarted = batch.by_status(
             ToolInvocationStatus.PROPOSED,
             ToolInvocationStatus.AWAITING_APPROVAL,
             ToolInvocationStatus.APPROVED,
         )
+        drafts: list[ToolInvocationCompletedDraft] = []
         for inv in unstarted:
             if inv.observation_recorded:
                 continue
-            await apply_event(
+            drafts.append(
                 ToolInvocationCompletedDraft(
                     tool_call_id=inv.tool_call_id,
                     tool_name=inv.tool_name,
@@ -595,8 +585,7 @@ class AgentRuntime:
                     tool_status="abandoned",
                 )
             )
-            if after_completion is not None:
-                await after_completion()
+        return drafts
 
 
 class _DemoInferenceClient:

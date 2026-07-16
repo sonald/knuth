@@ -146,6 +146,11 @@ graceful 阶段必须有 driver/host deadline，不能无限等待工具到达�
 
 host/live manager 对自己 deadline force-cancel 产生的遗留状态负有在线收口责任：它必须调用 runtime recovery/control primitive，把本进程失联的 active invocation 保守落成 `UNKNOWN + PAUSED`，或完成已经开始的 interrupt safe-point collapse。不能只从 live map 移除 session 并依赖 CLI-only 手动 recovery。
 
+UNKNOWN 也是一个原子恢复点。active tool 返回 UNKNOWN 时，`tool.invocation_marked_unknown`、
+未执行余项的 abandoned observation 与 `run.paused` 必须一次 `apply_many(...)`；显式 crash
+recovery 则把全部 running invocation settlement、可选 abandoned observation 与
+`run.paused` 一次提交。事务失败不得暴露 UNKNOWN/failed invocation 与 RUNNING run 的半套状态。
+
 ### 10. AG-UI/SSE 连接只是订阅，不是 run 生命周期
 
 AG-UI transport 不应把 SSE response 生命周期等同于 `RunSession` 生命周期。SSE 是观察订阅；`RunSession` 应由 transport/host live manager 持有，直到 run 自己到达 waiting 或 terminal 状态。

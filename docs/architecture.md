@@ -53,7 +53,9 @@ runtime events 通过 `RunLedger.apply` / `apply_many` 写入，状态和查询�
 
 `run.created + user.message`、terminal continue 的 `user.message + run.resumed`，以及
 `model.completed/failed/aborted` 与其唯一状态后继都使用一次 `apply_many`，恢复时不会看到
-半套语义。
+半套语义。工具返回 UNKNOWN 时，active invocation 的 UNKNOWN、剩余 invocation 的 abandon
+observation 与 `run.paused` 也在同一事务；显式 crash recovery 同样把全部 settlement 与
+`run.paused` 一次提交。
 
 审批与 external client-tool result 使用 first-writer-wins：相同决定或相同 canonical payload
 重试直接返回已有投影，不重复追加事件；不同决定或 payload 返回 conflict。

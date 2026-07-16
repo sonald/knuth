@@ -2774,6 +2774,63 @@ class CrashRecoveryTests(unittest.TestCase):
         final = self._resume(runtime, run_id)
         self.assertEqual(final.status, RunStatus.SUCCEEDED)
 
+    def test_crash_recovery_settlement_and_pause_are_atomic(self) -> None:
+        class FailingLedger(MemoryRunLedger):
+            def __init__(self) -> None:
+                super().__init__()
+                self.fail_pause = False
+                self.recovery_batches: list[list[str]] = []
+
+            async def apply_many(self, run_id, drafts):
+                batch = list(drafts)
+                if "tool.invocation_marked_unknown" in {
+                    draft.type for draft in batch
+                }:
+                    self.recovery_batches.append([draft.type for draft in batch])
+                return await super().apply_many(run_id, batch)
+
+            def _apply_in_txn(
+                self, txn, run_id, draft, *, generated_fields=None
+            ):
+                if self.fail_pause and draft.type == "run.paused":
+                    raise RuntimeError("injected recovery failure")
+                return super()._apply_in_txn(
+                    txn,
+                    run_id,
+                    draft,
+                    generated_fields=generated_fields,
+                )
+
+        ledger = FailingLedger()
+        run_id = self._simulate_crash_mid_execution(
+            ledger, effect=ToolEffect.EXTERNAL_WRITE
+        )
+        runtime = self._runtime_with_ledger(ScriptedInferenceClient([]), ledger)
+        ledger.fail_pause = True
+        with self.assertRaisesRegex(RuntimeError, "injected recovery failure"):
+            anyio.run(runtime.recover_crashed_runs, run_id)
+
+        events = anyio.run(runtime.events, run_id)
+        invocation = anyio.run(ledger.get_invocation, "c1")
+        self.assertEqual(anyio.run(runtime.status, run_id), RunStatus.RUNNING)
+        self.assertEqual(invocation.status, ToolInvocationStatus.RUNNING)
+        self.assertNotIn("tool.invocation_marked_unknown", [e.type for e in events])
+        self.assertNotIn("run.paused", [e.type for e in events])
+
+        ledger.fail_pause = False
+        reports = anyio.run(runtime.recover_crashed_runs, run_id)
+        self.assertEqual(
+            reports, [CrashRecoveryReport(run_id=run_id, failed=0, unknown=1)]
+        )
+        self.assertEqual(anyio.run(runtime.status, run_id), RunStatus.PAUSED)
+        self.assertEqual(
+            ledger.recovery_batches,
+            [
+                ["tool.invocation_marked_unknown", "run.paused"],
+                ["tool.invocation_marked_unknown", "run.paused"],
+            ],
+        )
+
     def test_recover_scan_settles_retryable_work_and_pauses_run(self) -> None:
         ledger = MemoryRunLedger()
         run_id = self._simulate_crash_mid_execution(ledger, effect=ToolEffect.READ)
