@@ -22,6 +22,10 @@ ledger；transient event 只用于 live observation。
 **Run**：durable conversation history 与当前编排状态。`SUCCEEDED` 表示最近一次
 invocation 成功，仍可通过 `continue_run` 继续。
 
+**ChildRun**：由 parent tool invocation 启动的普通 Run。`parent_run_id` 与
+`parent_tool_call_id` 表示 provenance；可选 `child_key` 让一个编排工具拥有多个稳定 child，
+不引入 AgentGraph。
+
 **RunInvocation**：推进一个 run 的单次 live 尝试，例如 start、continue 或 resume。
 
 **RunSession**：一个 `RunInvocation` 的进程内 async handle，拥有 task、live observation、
@@ -139,6 +143,10 @@ durable history。
 
 **AGUITransport**：把已构造的 runtime 适配成 AG-UI/HTTP/SSE。SSE 只是订阅，live
 invocation 由 host/transport manager 持有。
+
+**ScriptWorkflow**：宿主在能力受限 JavaScript 子进程中执行的上层编排。脚本只持有
+`agent/pipeline` 与纯数据控制流；真实能力仍由 child Run 的普通 tools、policy 和 approval
+获得。它不是 Agent loop、skill 或 Workflow DAG。
 
 ## 保留但未实现
 

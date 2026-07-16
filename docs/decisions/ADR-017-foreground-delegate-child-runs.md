@@ -38,6 +38,9 @@ root run 两者都为空，child run 两者必须同时存在。child id 由
 `(parent_run_id, parent_tool_call_id)` 确定性派生；ledger reducer 校验 provenance 与派生 id
 一致。既有 run id 唯一约束因此同时是并发创建闸门，不新增 child mapping table。
 
+ADR-021 后，通用 child Run 支持可选 `child_key`，用于一个 orchestration tool call 拥有多个
+child；本 ADR 的 delegate 始终使用 `child_key=None`，原 id 与一对一语义不变。
+
 `run.created` 同时持久化实际 `max_turns`。旧事件缺少该字段时按既有默认值 `32` 读取；前台
 delegate 首版使用更小的宿主固定上限。
 

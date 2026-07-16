@@ -10,11 +10,29 @@ from knuth.core.types import KnuthModel, RunStatus
 _CHILD_RUN_PREFIX = "run_child_"
 
 
-def child_run_id_for(parent_run_id: str, parent_tool_call_id: str) -> str:
-    """Derive the one durable child id owned by a parent tool invocation."""
+def child_run_id_for(
+    parent_run_id: str,
+    parent_tool_call_id: str,
+    child_key: str | None = None,
+) -> str:
+    """Derive a durable child id within one parent tool invocation.
+
+    ``child_key=None`` preserves the original one-child delegate identity.
+    A stable non-empty key lets an orchestrating tool own multiple children
+    without inventing a separate workflow aggregate.
+    """
     if not parent_run_id or not parent_tool_call_id:
         raise ValueError("parent run id and parent tool call id are required")
-    identity = f"knuth://delegate/{parent_run_id}/{parent_tool_call_id}"
+    if child_key is not None and not child_key:
+        raise ValueError("child key must be non-empty when provided")
+    identity = (
+        f"knuth://delegate/{parent_run_id}/{parent_tool_call_id}"
+        if child_key is None
+        else (
+            "knuth://child/"
+            f"{parent_run_id}/{parent_tool_call_id}/{child_key}"
+        )
+    )
     return f"{_CHILD_RUN_PREFIX}{uuid5(NAMESPACE_URL, identity).hex}"
 
 
@@ -33,6 +51,7 @@ class AgentRun(KnuthModel):
     max_turns: int = Field(default=32, ge=1)
     parent_run_id: str | None = None
     parent_tool_call_id: str | None = None
+    child_key: str | None = None
     agent_definition_digest: str | None = None
     policy_cap_digest: str | None = None
 

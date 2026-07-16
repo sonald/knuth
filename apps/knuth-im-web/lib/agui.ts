@@ -44,6 +44,7 @@ export type ThreadSummary = {
   lastSeq: number;
   parentRunId?: string | null;
   parentToolCallId?: string | null;
+  childKey?: string | null;
   children?: ThreadSummary[];
 };
 
@@ -129,6 +130,18 @@ export type ForegroundDelegateResult =
       status: "blocked";
       childRunId: string;
       childStatus: string;
+    };
+
+export type WorkflowResult =
+  | {
+      status: "resolved";
+      workflowId: string;
+      outcome: "succeeded" | "failed";
+    }
+  | {
+      status: "failed";
+      workflowId: string;
+      error: string;
     };
 
 function normalizeEndpoint(endpoint: AgentEndpoint): AgentConnection {
@@ -287,6 +300,25 @@ export async function resolveForegroundDelegate(
     throw new Error(await response.text());
   }
   return (await response.json()) as ForegroundDelegateResult;
+}
+
+export async function resolveWorkflow(
+  endpoint: AgentEndpoint,
+  input: Pick<ClientToolRequest, "runId" | "toolCallId">,
+): Promise<WorkflowResult> {
+  const connection = normalizeEndpoint(endpoint);
+  const response = await fetch(`${connection.baseUrl}/workflow`, {
+    method: "POST",
+    headers: jsonHeaders(connection),
+    body: JSON.stringify({
+      runId: input.runId,
+      toolCallId: input.toolCallId,
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(await response.text());
+  }
+  return (await response.json()) as WorkflowResult;
 }
 
 export async function streamAgent(

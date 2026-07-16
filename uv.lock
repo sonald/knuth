@@ -883,6 +883,7 @@ dependencies = [
     { name = "knuth-cli" },
     { name = "knuth-llmd" },
     { name = "knuth-runtime" },
+    { name = "python-quickjs-ng" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -892,6 +893,7 @@ requires-dist = [
     { name = "knuth-cli", editable = "packages/knuth-cli" },
     { name = "knuth-llmd", editable = "packages/knuth-llmd" },
     { name = "knuth-runtime", editable = "packages/knuth-runtime" },
+    { name = "python-quickjs-ng", specifier = ">=0.15.1.1,<0.16" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30.0" },
 ]
 
@@ -1542,6 +1544,23 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/82/ed/0301aeeac3e5353ef3d94b6ec08bbcabd04a72018415dcb29e588514bba8/python_dotenv-1.2.2.tar.gz", hash = "sha256:2c371a91fbd7ba082c2c1dc1f8bf89ca22564a087c2c287cd9b662adde799cf3", size = 50135, upload-time = "2026-03-01T16:00:26.196Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/0b/d7/1959b9648791274998a9c3526f6d0ec8fd2233e4d4acce81bbae76b44b2a/python_dotenv-1.2.2-py3-none-any.whl", hash = "sha256:1d8214789a24de455a8b8bd8ae6fe3c6b69a5e3d64aa8a8e5d68e694bbcb285a", size = 22101, upload-time = "2026-03-01T16:00:25.09Z" },
+]
+
+[[package]]
+name = "python-quickjs-ng"
+version = "0.15.1.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/db/f7/f663bec646abc2ef270dad192ac39e6ab79fdf6363a3f2d1deb42ee9e23a/python_quickjs_ng-0.15.1.1.tar.gz", hash = "sha256:fab189fb7c46d6d33561f27af8bc128a309833db48cca76ffbf311bf0ebcb542", size = 511547, upload-time = "2026-06-25T03:48:38.367Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/09/0c/e830bfb7b777d5aff6b7f798bfb59f9667dd27d5322d6dfbc228f6460988/python_quickjs_ng-0.15.1.1-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:81a30390dc53966e521aa69681a2a4068641cccb36c9ae87abb7d75efec513fa", size = 508022, upload-time = "2026-06-25T03:48:09.11Z" },
+    { url = "https://files.pythonhosted.org/packages/99/82/95445cabd40335575665a71388b200314ad59513f724cb014ed3563a09bd/python_quickjs_ng-0.15.1.1-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:1fddd38ef74494a777fc2c610368cd883f46a2a5b4afcb36cf790369227d7a57", size = 2371360, upload-time = "2026-06-25T03:48:11.035Z" },
+    { url = "https://files.pythonhosted.org/packages/c9/52/c529eb573813992dba99371f03f288812b0acf0730f6d7d94c7d55781b49/python_quickjs_ng-0.15.1.1-cp310-abi3-manylinux2014_i686.manylinux_2_17_i686.manylinux_2_28_i686.whl", hash = "sha256:b0d559c07f75a092973178f40d23427c93c44dddde5657eea53554761755b355", size = 2329934, upload-time = "2026-06-25T03:48:12.653Z" },
+    { url = "https://files.pythonhosted.org/packages/af/83/0a6eb04f5961c00bab2bb66cd8d8866846be7f878058e85272f45072ea43/python_quickjs_ng-0.15.1.1-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:697576e6fb769070dc5955da84c3512f891d269c582fbe0ebe86c174ab130e8d", size = 2453524, upload-time = "2026-06-25T03:48:14.489Z" },
+    { url = "https://files.pythonhosted.org/packages/ac/ca/ae57c2aaafcb8c2aad13860c4062f2059cfe720437ad709b28f4de9ffd98/python_quickjs_ng-0.15.1.1-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:78e90e8595ee77076bd4c95eb4b10c485aacfa4ffdd8ffc3717d08563c9dec8d", size = 2351383, upload-time = "2026-06-25T03:48:16.825Z" },
+    { url = "https://files.pythonhosted.org/packages/c5/b7/a99f6b9a092a994f85b8b5566e2529918b3e519805359f8582e52795e300/python_quickjs_ng-0.15.1.1-cp310-abi3-musllinux_1_2_i686.whl", hash = "sha256:fb774d4b5615da98ea421b3abfcea9aee6ff27c73394eb5e064e6cf8f5382eff", size = 2351377, upload-time = "2026-06-25T03:48:18.163Z" },
+    { url = "https://files.pythonhosted.org/packages/66/31/e9d61878b6300d24e2b48aa8faf23d33e954d611f23db97235f83449988c/python_quickjs_ng-0.15.1.1-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:0360663ef390bc3ee80bac8b0c346ad9bca835b85af4d4cca7e964b8cc02dbda", size = 2443642, upload-time = "2026-06-25T03:48:19.786Z" },
+    { url = "https://files.pythonhosted.org/packages/36/7c/df5588aa0af3e914ae34b05b8cd3a558f2923daf60eef31802bfc358dd60/python_quickjs_ng-0.15.1.1-cp310-abi3-win32.whl", hash = "sha256:c35c97e4abdd86b030e3a63ed27d471e9ddd80f08b6819842b6deddad2c81574", size = 364825, upload-time = "2026-06-25T03:48:21.222Z" },
+    { url = "https://files.pythonhosted.org/packages/3e/34/b0938bba3229d8b0211216a8398b190db6366e2c6c178c380902dc378740/python_quickjs_ng-0.15.1.1-cp310-abi3-win_amd64.whl", hash = "sha256:eb3edb7ac0b17905910b235e54642b3fe99947b0b0f826e4d412fdbb3bcdb0d7", size = 500378, upload-time = "2026-06-25T03:48:22.677Z" },
 ]
 
 [[package]]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import multiprocessing
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +19,11 @@ from knuth_im.delegate import (
     ForegroundDelegateToolProvider,
 )
 from knuth_im.runtime_factory import build_runtime, load_dotenv
+from knuth_im.workflow import (
+    WorkflowConfig,
+    WorkflowSupervisor,
+    WorkflowToolProvider,
+)
 
 
 @dataclass(frozen=True)
@@ -114,27 +120,47 @@ def parse_server_config(argv: Sequence[str] | None = None) -> ServerConfig:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
+    multiprocessing.freeze_support()
     config = parse_server_config(argv)
     if config.workspace is not None:
         os.chdir(config.workspace)
     client_tool_provider = create_agui_client_tool_provider()
     delegate_provider = ForegroundDelegateToolProvider()
     delegate_config = ForegroundDelegateConfig()
-    delegate_catalog = ForegroundDelegateCatalog(delegate_config)
+    workflow_config = WorkflowConfig()
+    workflow_provider = WorkflowToolProvider(workflow_config)
+    delegate_catalog = ForegroundDelegateCatalog(
+        delegate_config,
+        passthrough_policy_cap_digests=frozenset(
+            {workflow_config.policy_cap_digest}
+        ),
+    )
     runtime = build_runtime(
         db_path=config.db_path,
-        tool_providers=[client_tool_provider, delegate_provider],
+        tool_providers=[
+            client_tool_provider,
+            delegate_provider,
+            workflow_provider,
+        ],
         tool_names_for_run=delegate_catalog,
     )
     delegate_catalog.bind(runtime)
+    workflow_provider.bind(runtime)
+    delegate_supervisor = ForegroundDelegateSupervisor(
+        runtime,
+        config=delegate_config,
+    )
     app = create_app(
         runtime,
         auth_token=config.auth_token,
         native_approval_token=config.native_approval_token,
         client_tool_provider=client_tool_provider,
-        delegate_supervisor=ForegroundDelegateSupervisor(
+        delegate_supervisor=delegate_supervisor,
+        workflow_supervisor=WorkflowSupervisor(
             runtime,
-            config=delegate_config,
+            workflow_provider,
+            config=workflow_config,
+            delegate_supervisor=delegate_supervisor,
         ),
     )
     uvicorn.run(app, host=config.host, port=config.port)

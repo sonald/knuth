@@ -198,6 +198,7 @@ def _thread_payload(run: Any, children: list[dict[str, Any]]) -> dict[str, Any]:
         "lastSeq": run.last_seq,
         "parentRunId": run.parent_run_id,
         "parentToolCallId": run.parent_tool_call_id,
+        "childKey": run.child_key,
         "children": children,
     }
 
@@ -393,6 +394,7 @@ def create_app(
     native_approval_token: str | None = None,
     client_tool_provider: AGUIClientToolProvider | None = None,
     delegate_supervisor: Any | None = None,
+    workflow_supervisor: Any | None = None,
     interrupt_deadline_s: float = 30.0,
 ) -> FastAPI:
     manager = LiveRunManager(runtime, deadline_s=interrupt_deadline_s)
@@ -404,6 +406,10 @@ def create_app(
         async with runtime.host_lifespan():
             async with anyio.create_task_group() as tg:
                 manager.bind(tg)
+                if workflow_supervisor is not None:
+                    bind_workflows = getattr(workflow_supervisor, "bind", None)
+                    if bind_workflows is not None:
+                        bind_workflows(tg)
                 try:
                     yield
                 finally:
@@ -660,6 +666,14 @@ def create_app(
         run_id = _run_id_from_control_body(body)
         if manager.request_pause(run_id):
             return {"runId": run_id, "status": "pause_requested"}
+        if delegate_supervisor is not None:
+            pause_delegate = getattr(delegate_supervisor, "request_pause", None)
+            if pause_delegate is not None and pause_delegate(run_id, manager):
+                return {"runId": run_id, "status": "delegate_pause_requested"}
+        if workflow_supervisor is not None:
+            pause_workflow = getattr(workflow_supervisor, "request_pause", None)
+            if pause_workflow is not None and await pause_workflow(run_id, manager):
+                return {"runId": run_id, "status": "workflow_pause_requested"}
         status = await _existing_status(runtime, run_id)
         if status is None:
             raise HTTPException(status_code=404, detail="run not found")
@@ -687,6 +701,10 @@ def create_app(
             interrupt_delegate = getattr(delegate_supervisor, "interrupt", None)
             if interrupt_delegate is not None:
                 interrupted = await interrupt_delegate(run_id, manager)
+        if not interrupted and workflow_supervisor is not None:
+            interrupt_workflow = getattr(workflow_supervisor, "interrupt", None)
+            if interrupt_workflow is not None:
+                interrupted = await interrupt_workflow(run_id, manager)
         if interrupted:
             return {"runId": run_id, "interrupted": True}
         status = await _existing_status(runtime, run_id)
@@ -730,6 +748,32 @@ def create_app(
         tool_call_id = _tool_call_id_from_body(body)
         try:
             return await delegate_supervisor.resolve(
+                run_id,
+                tool_call_id,
+                manager,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except LedgerError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/workflow")
+    async def workflow(request: Request) -> dict[str, Any]:
+        if workflow_supervisor is None:
+            raise HTTPException(
+                status_code=404,
+                detail="workflow supervisor is not configured",
+            )
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise HTTPException(
+                status_code=400,
+                detail="request body must be an object",
+            )
+        run_id = _run_id_from_control_body(body)
+        tool_call_id = _tool_call_id_from_body(body)
+        try:
+            return await workflow_supervisor.resolve(
                 run_id,
                 tool_call_id,
                 manager,

@@ -24,5 +24,6 @@ ADR 只用于追溯原因，不是现行规范。
 | ADR-018 | Accepted | 有界递归 delegate、child tree 与能力冻结 | 当前有效 |
 | ADR-019 | Accepted | RLM 长上下文 artifact、查询与前台递归 | 当前有效 |
 | ADR-020 | Accepted | Pure tool result cache 与 durable 命中语义 | 当前有效 |
+| ADR-021 | Accepted | 宿主脚本 Workflow、能力沙箱与 keyed child Run | 当前有效 |
 
 ADR-001 未在仓库历史中出现，不补占位文件。

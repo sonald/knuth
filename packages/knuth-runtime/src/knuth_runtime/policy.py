@@ -273,6 +273,7 @@ def _default_rules() -> tuple[ToolPolicyRule, ...]:
     cli = "knuth_cli.tools.CliToolProvider:knuth-cli"
     agui_client = "knuth_agui.client_tools.AGUIClientToolProvider:agui-client"
     delegate = "knuth_im.delegate.ForegroundDelegateToolProvider:knuth-delegate"
+    workflow = "knuth_im.workflow.WorkflowToolProvider:knuth-workflow"
     rlm = "knuth_runtime.rlm.RLMToolProvider:rlm"
     return (
         ToolPolicyRule(
@@ -356,6 +357,14 @@ def _default_rules() -> tuple[ToolPolicyRule, ...]:
             ToolEffect.READ,
             ToolRisk.LOW,
             "the host supervisor runs delegate as a bounded read-only child run",
+        ),
+        ToolPolicyRule(
+            workflow,
+            "workflow",
+            ToolCallDecision.REQUIRES_APPROVAL,
+            ToolEffect.DANGEROUS,
+            ToolRisk.HIGH,
+            "model-authored workflow scripts always require explicit launch approval",
         ),
         ToolPolicyRule(
             rlm,

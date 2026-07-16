@@ -293,6 +293,52 @@ class ChildRunLedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "deterministic child run id"):
             anyio.run(scenario)
 
+    def test_keyed_children_share_one_parent_tool_call_and_survive_refold(
+        self,
+    ) -> None:
+        async def exercise(ledger):
+            parent_run_id = "run_parent_keyed_children"
+            tool_call_id = "workflow-call"
+            await ledger.create_run("parent", run_id=parent_run_id)
+            children = []
+            for child_key in ("audit:a", "audit:b"):
+                child_run_id = child_run_id_for(
+                    parent_run_id,
+                    tool_call_id,
+                    child_key,
+                )
+                children.append(
+                    await ledger.create_run(
+                        f"inspect {child_key}",
+                        run_id=child_run_id,
+                        parent_run_id=parent_run_id,
+                        parent_tool_call_id=tool_call_id,
+                        child_key=child_key,
+                    )
+                )
+            await ledger.refold()
+            refolded = await ledger.list_child_runs(parent_run_id)
+            return children, refolded
+
+        ledgers = [MemoryRunLedger()]
+        with tempfile.TemporaryDirectory() as tmp:
+            ledgers.append(SQLiteRunLedger(Path(tmp) / "ledger.db"))
+            for ledger in ledgers:
+                with self.subTest(ledger=type(ledger).__name__):
+                    created, refolded = anyio.run(exercise, ledger)
+                    self.assertEqual(
+                        {run.child_key for run in created},
+                        {"audit:a", "audit:b"},
+                    )
+                    self.assertEqual(
+                        {run.child_key for run in refolded},
+                        {"audit:a", "audit:b"},
+                    )
+                    self.assertEqual(
+                        {run.parent_tool_call_id for run in refolded},
+                        {"workflow-call"},
+                    )
+
 
 class ForegroundDelegateTests(unittest.TestCase):
     def test_foreground_delegate_creates_one_child_and_requires_explicit_parent_resume(

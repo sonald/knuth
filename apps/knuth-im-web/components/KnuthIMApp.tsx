@@ -68,6 +68,7 @@ import {
   fetchThreads,
   resolveApproval,
   resolveForegroundDelegate,
+  resolveWorkflow,
   stopRun,
   streamAgent,
   submitToolResult,
@@ -635,6 +636,7 @@ export function KnuthIMApp() {
   const [draft, setDraft] = useState("");
   const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
   const [running, setRunning] = useState(false);
+  const [hostToolRunId, setHostToolRunId] = useState<string>();
   const [error, setError] = useState<string>();
   const [connected, setConnected] = useState(false);
   const [desktopDetected, setDesktopDetected] = useState(false);
@@ -694,6 +696,7 @@ export function KnuthIMApp() {
     activeThread?.status === "waiting_approval" ||
     activeThread?.status === "waiting_tool_result" ||
     activeThread?.status === "paused";
+  const busy = running || hostToolRunId === activeThreadId;
 
   // In the desktop app this opens a dedicated event-viewer window (main
   // process). In the browser it falls back to the /debug route.
@@ -719,7 +722,7 @@ export function KnuthIMApp() {
   }, [backendNeedsSettings, connected, desktopBackendFailed, desktopBackendStarting]);
 
   const statusLabel = useMemo(() => {
-    if (running) {
+    if (busy) {
       return "Working…";
     }
     if (desktopBackendStarting) {
@@ -729,7 +732,7 @@ export function KnuthIMApp() {
       return `${shortStatus(activeThread.status)} · ${activeThread.steps} steps`;
     }
     return "Ready";
-  }, [activeThread, running, desktopBackendStarting]);
+  }, [activeThread, busy, desktopBackendStarting]);
 
   const refresh = useCallback(async () => {
     if (desktopBackendStarting) {
@@ -1422,6 +1425,11 @@ export function KnuthIMApp() {
 
     async function executeAndResume() {
       const id = `tool_${request.toolCallId}`;
+      const hostOwnedTool =
+        request.toolName === "delegate" || request.toolName === "workflow";
+      if (hostOwnedTool) {
+        setHostToolRunId(request.runId);
+      }
       try {
         setTimelineItems((current) =>
           upsertItem(current, {
@@ -1440,6 +1448,7 @@ export function KnuthIMApp() {
         let submission: ToolResultInput | null;
         let renderedResult: string;
         let executionFailed = false;
+        let resolvedOutcomeFailed = false;
         try {
           if (request.toolName === "delegate") {
             const result = await resolveForegroundDelegate(
@@ -1453,6 +1462,15 @@ export function KnuthIMApp() {
             }
             submission = null;
             renderedResult = renderContent(result);
+            resolvedOutcomeFailed = result.outcome === "failed";
+          } else if (request.toolName === "workflow") {
+            const result = await resolveWorkflow(agentConnection, request);
+            if (result.status !== "resolved") {
+              throw new Error(result.error);
+            }
+            submission = null;
+            renderedResult = renderContent(result);
+            resolvedOutcomeFailed = result.outcome === "failed";
           } else {
             const result = await executeClientTool(request.toolName, request.args);
             submission = {
@@ -1467,7 +1485,7 @@ export function KnuthIMApp() {
           executionFailed = true;
           renderedResult = err instanceof Error ? err.message : String(err);
           submission =
-            request.toolName === "delegate"
+            hostOwnedTool
               ? null
               : {
                   runId: request.runId,
@@ -1499,7 +1517,7 @@ export function KnuthIMApp() {
           }
         }
 
-        if (executionFailed && request.toolName === "delegate") {
+        if (executionFailed && hostOwnedTool) {
           throw new Error(renderedResult);
         }
         submittedClientToolsRef.current.add(key);
@@ -1509,12 +1527,18 @@ export function KnuthIMApp() {
               id,
               kind: "tool",
               title: request.toolName,
-              label: executionFailed ? "Failed" : "Done",
+              label:
+                executionFailed || resolvedOutcomeFailed
+                  ? "Failed"
+                  : "Done",
               body: request.toolName,
               args: formatJsonish(request.args),
               result: renderedResult,
               timestamp: nowTime(),
-              status: executionFailed ? "failed" : "done",
+              status:
+                executionFailed || resolvedOutcomeFailed
+                  ? "failed"
+                  : "done",
               toolCallId: request.toolCallId,
             }),
           );
@@ -1544,6 +1568,11 @@ export function KnuthIMApp() {
           );
         }
       } finally {
+        if (hostOwnedTool) {
+          setHostToolRunId((current) =>
+            current === request.runId ? undefined : current,
+          );
+        }
         processingClientToolsRef.current = false;
         setClientToolQueue((current) =>
           current.filter((item) => clientToolKey(item) !== key),
@@ -1630,7 +1659,7 @@ export function KnuthIMApp() {
         setError(desktopConnection?.error ?? "Backend failed");
         return;
       }
-      if ((!trimmed && images.length === 0) || running) {
+      if ((!trimmed && images.length === 0) || busy) {
         return;
       }
       setDraft("");
@@ -1680,7 +1709,7 @@ export function KnuthIMApp() {
       desktopBackendFailed,
       desktopBackendStarting,
       desktopConnection?.error,
-      running,
+      busy,
       runStream,
     ],
   );
@@ -1789,7 +1818,7 @@ export function KnuthIMApp() {
   };
 
   const resume = () => {
-    if (!activeThreadId || running) {
+    if (!activeThreadId || busy) {
       return;
     }
     void runStream({ threadId: activeThreadId, messages: [] });
@@ -1877,7 +1906,7 @@ export function KnuthIMApp() {
     if (
       !requestNativeApproval ||
       !activeThreadId ||
-      running ||
+      busy ||
       nativeApprovalInFlight
     ) {
       return;
@@ -1923,7 +1952,7 @@ export function KnuthIMApp() {
     finishApprovalResolution,
     nativeApprovalInFlight,
     refresh,
-    running,
+    busy,
     syncPendingApprovals,
   ]);
 
@@ -2243,7 +2272,7 @@ export function KnuthIMApp() {
           <div className="chatTitleBlock">
             <div className="chatTitle">{threadTitle(activeThread)}</div>
             <div className="chatStatus">
-              {running ? <Loader2 size={13} className="spin" /> : null}
+              {busy ? <Loader2 size={13} className="spin" /> : null}
               <span>{statusLabel}</span>
             </div>
           </div>
@@ -2264,7 +2293,7 @@ export function KnuthIMApp() {
             >
               <RefreshCw size={16} />
             </button>
-            {running ? (
+            {busy ? (
               <button
                 className="iconBtn danger"
                 type="button"
@@ -2298,7 +2327,7 @@ export function KnuthIMApp() {
                       ? approvals.find((a) => a.approvalId === item.approvalId)
                       : undefined
                   }
-                  running={running}
+                  running={busy}
                   onDecide={decide}
                   endpoint={agentConnection}
                   onPresentUI={submitPresentUI}
@@ -2378,7 +2407,7 @@ export function KnuthIMApp() {
               className="iconBtn"
               type="button"
               title="Attach image"
-              disabled={backendUnavailable || running}
+              disabled={backendUnavailable || busy}
               onClick={() => fileInputRef.current?.click()}
             >
               <Paperclip size={16} />
@@ -2427,7 +2456,7 @@ export function KnuthIMApp() {
                 }
               }}
             />
-            {running ? (
+            {busy ? (
               <button
                 className="stop"
                 type="button"

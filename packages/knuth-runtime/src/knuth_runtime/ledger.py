@@ -158,6 +158,7 @@ class RunLedger(Protocol):
         *,
         parent_run_id: str | None = None,
         parent_tool_call_id: str | None = None,
+        child_key: str | None = None,
         max_turns: int = 32,
         agent_definition_digest: str | None = None,
         policy_cap_digest: str | None = None,
@@ -586,6 +587,14 @@ def reduce_run_event(
             "child run provenance requires both parent_run_id and parent_tool_call_id",
         )
         _require(
+            draft.child_key is None or has_parent_run,
+            "child_key requires parent run provenance",
+        )
+        _require(
+            draft.child_key is None or bool(draft.child_key),
+            "child_key must be non-empty when provided",
+        )
+        _require(
             (draft.agent_definition_digest is None)
             == (draft.policy_cap_digest is None),
             "run definition and policy cap digests must be provided together",
@@ -598,6 +607,7 @@ def reduce_run_event(
                 == child_run_id_for(
                     draft.parent_run_id,
                     draft.parent_tool_call_id,
+                    draft.child_key,
                 ),
                 "run id does not match the deterministic child run id",
             )
@@ -611,6 +621,7 @@ def reduce_run_event(
                 max_turns=draft.max_turns,
                 parent_run_id=draft.parent_run_id,
                 parent_tool_call_id=draft.parent_tool_call_id,
+                child_key=draft.child_key,
                 agent_definition_digest=draft.agent_definition_digest,
                 policy_cap_digest=draft.policy_cap_digest,
                 last_seq=seq,
@@ -1376,6 +1387,7 @@ class _LedgerMixin[TxnT]:
         *,
         parent_run_id: str | None = None,
         parent_tool_call_id: str | None = None,
+        child_key: str | None = None,
         max_turns: int = 32,
         agent_definition_digest: str | None = None,
         policy_cap_digest: str | None = None,
@@ -1387,6 +1399,7 @@ class _LedgerMixin[TxnT]:
                 query=query,
                 parent_run_id=parent_run_id,
                 parent_tool_call_id=parent_tool_call_id,
+                child_key=child_key,
                 max_turns=max_turns,
                 agent_definition_digest=agent_definition_digest,
                 policy_cap_digest=policy_cap_digest,

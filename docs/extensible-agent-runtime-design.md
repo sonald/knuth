@@ -142,8 +142,8 @@ CLI / AG-UI / Electron / Native Approval
                     │
         ┌───────────┴───────────┐
         │                       │
- LiveRunSupervisor       Workflow runner（后续）
-        │                 script sandbox + journal
+ LiveRunSupervisor       WorkflowSupervisor
+        │                 QuickJS sandbox + keyed child replay
         │                       │ agent()/pipeline()
         │                       ▼
         └──────────────> AgentRuntime
@@ -658,9 +658,11 @@ subagent 是 child `Run`，不是新 Agent runtime。第一阶段通过普通 `d
 child run 只增加真正需要的 provenance：
 
 - `parent_run_id`；
-- `parent_tool_call_id`。
+- `parent_tool_call_id`；
+- 可选 `child_key`：只有一个 parent tool call 需要拥有多个 child 时使用；delegate 保持
+  `None`，script workflow 使用稳定 `call_key`。
 
-这两个字段服务于幂等创建、UI run tree、深度限制、stop 路由和恢复。不增加
+这些字段服务于幂等创建、UI run tree、深度限制、stop 路由和恢复。不增加
 `SubagentSession` 或 AgentGraph。
 
 确定性 id 可以使用 UUIDv5/等价稳定散列；ledger 对 `run_id` 的既有唯一约束就是并发闸门。
@@ -716,7 +718,9 @@ profile 时，delegate args 本身已经 durable。
 2. **script workflow**：脚本持有循环、分支、中间结果和大量 child calls；这是独立执行
    模型。
 
-本文所说 Claude Code 风格 Dynamic Workflows 指第二类。
+本文所说 Claude Code 风格 Dynamic Workflows 指第二类。第一阶段宿主 runner、QuickJS
+能力沙箱、keyed child Run、显式启动审批、pause/stop 和从头重放已经实现；独立
+WorkflowRun/journal 仍未引入。
 
 ### 13.2 第一阶段：Host-side workflow runner
 
@@ -738,8 +742,9 @@ profile 时，delegate args 本身已经 durable。
 - approval API。
 
 这些能力只能由 child run 的正常 tools/policy 获得。普通 Node subprocess 或 `vm` 不是充分
-的安全边界；实现前必须选择真正限制 module loading、filesystem、network 和资源使用的
-sandbox。
+的安全边界。当前实现使用独立 QuickJS-NG 子进程：不安装 module loader 或 I/O capability，
+只暴露内部 agent RPC，并设置 heap、stack、payload 和 wall-clock 上限；停止或超时时由
+parent 终止进程。
 
 ### 13.3 Script snapshot
 
@@ -758,13 +763,16 @@ sandbox。
 
 ### 13.4 Durable replay，而不是序列化脚本堆
 
-若只要求当前进程后台运行，runner 可以先不持久化自身。只有需要独立查询、pause 或跨进程
-恢复时，才引入 durable workflow run/journal。
+当前 runner 不持久化 JavaScript heap。精确 script/args 已存在于 durable parent tool
+invocation；`child_key=call_key`、input digest 与确定性 child id 让进程重启后的新 runner
+可以从头重放，并复用已经落库的 child。只有需要独立查询、长时间 durable pause、严格跨
+重启总配额或多个 owner 时，才引入 durable workflow run/journal。
 
 恢复模型采用从头重放脚本：
 
 1. 每个 `agent()` 调用必须有稳定 `call_key`；
-2. journal 记录 `call_key + input_hash + child_run_id`；
+2. 当前由 parent provenance、`child_key`、definition digest 和确定性 id 绑定
+   `call_key + input_hash + child_run_id`；
 3. 重放遇到已绑定 call 时读取 child run；
 4. 已完成 child 直接返回 durable result；
 5. waiting child 继续等待或显式 resume；
@@ -772,7 +780,7 @@ sandbox。
 7. 同一 `call_key` 的 input hash 变化时 fail closed；
 8. 纯脚本变量通过重新执行恢复，不序列化 JavaScript heap/continuation。
 
-只有到该阶段，`WorkflowRun` 才成为必要 aggregate，最小状态包括：
+只有进入独立 durable workflow 阶段，`WorkflowRun` 才成为必要 aggregate，最小状态包括：
 
 - workflow run id；
 - script snapshot reference/hash；
@@ -787,7 +795,9 @@ workflow journal 与 Agent `RunLedger` 分开，避免把脚本状态混入 agen
 
 ### 13.5 Pause、resume 与资源限制
 
-workflow pause 表示不再调度新的 child call：
+workflow pause 表示不再调度新的 child call。当前进程内 runner 保留 QuickJS heap，active
+child 走普通 pause；再次 resolve 同一 pending tool call 即恢复。deadline 在 pause 期间继续
+计算：
 
 - 已完成 child 保留结果；
 - waiting child 保持 durable waiting；
@@ -1093,16 +1103,16 @@ ledger 实现、middleware patch、projection writer、interrupt controller 等�
 
 只有真实需求出现后，再增加 background spawn/read/wait。
 
-### Phase 6：后台与脚本工作流
+### Phase 6：后台与脚本工作流（已实现第一阶段）
 
 前置条件：child run、幂等、cursor feed、policy 和 crash recovery 已稳定。
 
 范围：
 
-- host-side script workflow runner；
-- sandbox；
-- call key 与 child binding；
-- 资源限制与 launch approval；
+- host-side script workflow runner（已实现）；
+- QuickJS capability sandbox（已实现）；
+- keyed child Run、call key 与 input binding（已实现）；
+- 资源限制、pause/stop 与 launch approval（已实现）；
 - 需要跨进程恢复时才增加 WorkflowRun/journal 和 lease/fencing。
 
 不做：Workflow IR、图编辑器、补偿事务。
@@ -1234,7 +1244,7 @@ command payload 和 dispatcher。
 
 | 概念 | 引入条件 |
 |---|---|
-| `WorkflowRun` | workflow 需要独立查询、pause 或跨进程恢复 |
+| `WorkflowRun` | workflow 需要独立查询、durable pause、严格跨重启配额或多 owner |
 | Workflow IR | 图编辑、静态验证、跨语言或稳定 node 语义出现 |
 | `StreamingToolProvider` | 第一个真实工具需要消费未完成输入 |
 | Tool cache protocol | 一个 pure tool 已实现 memory + persistent cache |

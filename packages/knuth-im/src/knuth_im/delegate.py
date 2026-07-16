@@ -88,8 +88,10 @@ class ForegroundDelegateConfig:
 async def _lineage(
     runtime: AgentRuntime,
     run_id: str,
+    *,
+    delegate_agent_definition_digest: str,
 ) -> tuple[int, str]:
-    """Return ``(depth, root_run_id)`` from durable parent provenance."""
+    """Return delegate-only depth and top-level root from durable provenance."""
     seen: set[str] = set()
     current = (await runtime.run_state(run_id)).run
     depth = 0
@@ -97,7 +99,11 @@ async def _lineage(
         if current.id in seen:
             raise LedgerError(f"child run provenance cycle at {current.id}")
         seen.add(current.id)
-        depth += 1
+        if (
+            current.agent_definition_digest
+            == delegate_agent_definition_digest
+        ):
+            depth += 1
         try:
             current = (await runtime.run_state(current.parent_run_id)).run
         except KeyError as exc:
@@ -111,8 +117,16 @@ async def _lineage(
 class ForegroundDelegateCatalog:
     """Async run-scoped catalog cap reconstructed from durable child facts."""
 
-    def __init__(self, config: ForegroundDelegateConfig | None = None) -> None:
+    def __init__(
+        self,
+        config: ForegroundDelegateConfig | None = None,
+        *,
+        passthrough_policy_cap_digests: frozenset[str] = frozenset(),
+    ) -> None:
         self.config = config or ForegroundDelegateConfig()
+        self._passthrough_policy_cap_digests = (
+            passthrough_policy_cap_digests
+        )
         self._runtime: AgentRuntime | None = None
 
     def bind(self, runtime: AgentRuntime) -> None:
@@ -131,7 +145,15 @@ class ForegroundDelegateCatalog:
             return None
         if run.parent_run_id is None:
             return None
-        depth, _ = await _lineage(runtime, run_id)
+        if run.policy_cap_digest in self._passthrough_policy_cap_digests:
+            return None
+        depth, _ = await _lineage(
+            runtime,
+            run_id,
+            delegate_agent_definition_digest=(
+                self.config.agent_definition_digest
+            ),
+        )
         names = self.config.tool_names(depth)
         if (
             run.agent_definition_digest
@@ -235,6 +257,9 @@ class ForegroundDelegateSupervisor:
                 parent_depth, root_run_id = await _lineage(
                     self._runtime,
                     parent_run_id,
+                    delegate_agent_definition_digest=(
+                        self._config.agent_definition_digest
+                    ),
                 )
                 child_depth = parent_depth + 1
                 if child_depth > self._config.max_depth:
@@ -249,7 +274,13 @@ class ForegroundDelegateSupervisor:
                         f" {self._config.max_children_per_root}"
                     )
             else:
-                child_depth, _ = await _lineage(self._runtime, child_run_id)
+                child_depth, _ = await _lineage(
+                    self._runtime,
+                    child_run_id,
+                    delegate_agent_definition_digest=(
+                        self._config.agent_definition_digest
+                    ),
+                )
 
             live = await self._ensure_child_live(
                 child_run_id=child_run_id,
@@ -307,14 +338,30 @@ class ForegroundDelegateSupervisor:
 
     async def interrupt(self, run_id: str, live_manager: Any) -> bool:
         """Route a stop on a waiting parent to the deepest active child."""
-        target = self._active_children.get(run_id)
+        target = self._deepest_active_child(run_id)
         if target is None:
             return False
+        return await live_manager.interrupt(target)
+
+    def request_pause(self, run_id: str, live_manager: Any) -> bool:
+        """Route pause on a waiting parent to the deepest active child."""
+        target = self._deepest_active_child(run_id)
+        if target is None:
+            return False
+        return live_manager.request_pause(
+            target,
+            reason="delegate_paused_by_user",
+        )
+
+    def _deepest_active_child(self, run_id: str) -> str | None:
+        target = self._active_children.get(run_id)
+        if target is None:
+            return None
         seen = {run_id}
         while target in self._active_children and target not in seen:
             seen.add(target)
             target = self._active_children[target]
-        return await live_manager.interrupt(target)
+        return target
 
     async def _drive_child_to_boundary(
         self,
@@ -472,7 +519,13 @@ class ForegroundDelegateSupervisor:
         parent_tool_call_id: str,
         prompt: str,
     ) -> None:
-        depth, _ = await _lineage(self._runtime, child.id)
+        depth, _ = await _lineage(
+            self._runtime,
+            child.id,
+            delegate_agent_definition_digest=(
+                self._config.agent_definition_digest
+            ),
+        )
         if (
             child.parent_run_id != parent_run_id
             or child.parent_tool_call_id != parent_tool_call_id
@@ -494,9 +547,13 @@ class ForegroundDelegateSupervisor:
             parent = pending.pop()
             children = await self._runtime.child_runs(
                 parent,
-                limit=self._config.max_children_per_root + 1,
+                limit=1000,
             )
-            count += len(children)
+            count += sum(
+                child.agent_definition_digest
+                == self._config.agent_definition_digest
+                for child in children
+            )
             if count >= self._config.max_children_per_root:
                 return count
             pending.extend(child.id for child in children)

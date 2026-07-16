@@ -28,7 +28,7 @@ supervisor，不需要 `SubagentSession` 或第二套 agent loop。但它有意�
 
 ### 1. 仍只使用 Run 谱系
 
-child 的 durable 身份仍由 ADR-017 的两个 provenance 字段表达：
+delegate child 的 durable 身份仍由 ADR-017 的 provenance pair 表达：
 
 - `parent_run_id`；
 - `parent_tool_call_id`。
@@ -38,6 +38,9 @@ child 的 durable 身份仍由 ADR-017 的两个 provenance 字段表达：
 `list_child_runs(parent_run_id)` 查询；Memory 与 SQLite 实现返回同样顺序。当前每个 root 的
 child 硬上限很小，SQLite 先从已有 `runs.data_json` 投影过滤，不增加尚无规模证据支持的
 索引或 mapping table。
+
+ADR-021 后，通用 child provenance 还允许可选 `child_key`，用于一个 orchestration tool call
+拥有多个 child。delegate 始终保持 `child_key=None`，原确定性 id 不变。
 
 `GET /threads` 只返回 root runs，并递归嵌入 `children`。child 仍可用自己的 run id 查询历史、
 事件、artifact 和控制状态。
@@ -51,8 +54,10 @@ Knuth IM 使用一个不可由模型或 renderer 修改的 `ForegroundDelegateCo
 - `max_children_per_root`；
 - `max_turns`。
 
-创建 child 前，supervisor 从 durable parent 链计算目标深度，并统计同一 root 已存在的全部
-descendants。超过深度或数量立即拒绝，不创建第二个替代 child。计数与创建由进程内锁串行化，
+创建 child 前，supervisor 从 durable parent 链计算目标 delegate 深度，并统计同一 root
+definition digest 匹配的 delegate descendants。Workflow 等其他 keyed child 不消耗 delegate
+配额，也不增加 delegate 深度。超过深度或数量立即拒绝，不创建第二个替代 child。计数与创建
+由进程内锁串行化，
 因此当前保证只覆盖一个 host 进程；在没有 lease/fencing 前，不声称多个进程共享同一 SQLite
 ledger 时仍能严格执行配额。
 
@@ -130,7 +135,7 @@ invocation 时显式 resume，而不是伪报 blocked。
 
 - 递归、树展示、深度和数量限制都复用 Run provenance，没有新增并行聚合根。
 - 权限上限成为 child 创建时的 durable 事实，热配置不能扩大既有 child。
-- UI 可观察完整树，但 workflow 与 background agent 仍不是当前公共契约。
+- UI 可观察完整树；Workflow keyed child 的额外语义由 ADR-021 定义。
 - 当前 SQLite child 查询是小配额下的最小实现；只有真实规模数据表明扫描成为瓶颈时再增加
   可重建索引。
 - 当前配额只保证单 host 进程。多 worker 执行必须先引入 lease/fencing 或数据库级原子配额。

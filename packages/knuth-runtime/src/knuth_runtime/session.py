@@ -46,6 +46,7 @@ class RunSession:
         run_id: str | None = None,
         parent_run_id: str | None = None,
         parent_tool_call_id: str | None = None,
+        child_key: str | None = None,
         max_turns: int = 32,
         agent_definition_digest: str | None = None,
         policy_cap_digest: str | None = None,
@@ -61,6 +62,7 @@ class RunSession:
         self._run_id = run_id
         self._parent_run_id = parent_run_id
         self._parent_tool_call_id = parent_tool_call_id
+        self._child_key = child_key
         self._max_turns = max_turns
         self._agent_definition_digest = agent_definition_digest
         self._policy_cap_digest = policy_cap_digest
@@ -197,6 +199,7 @@ class RunSession:
                         query=self._prompt,
                         parent_run_id=self._parent_run_id,
                         parent_tool_call_id=self._parent_tool_call_id,
+                        child_key=self._child_key,
                         max_turns=self._max_turns,
                         agent_definition_digest=self._agent_definition_digest,
                         policy_cap_digest=self._policy_cap_digest,

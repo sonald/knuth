@@ -158,6 +158,21 @@ client tool 或写/执行工具。配置漂移时既有 child catalog 变为空�
 当前最深 active child。无本地 live session 的 `RUNNING` child 不自动接管。详见 ADR-017、
 ADR-018。
 
+脚本 Workflow 是 Knuth IM 宿主拥有的独立执行模型，不进入 `run_agent_loop`。模型调用
+`workflow(script,args)` 后必须显式审批；批准后的 durable tool invocation 就是本次 script
+snapshot。宿主在独立 QuickJS-NG 子进程中执行 function body，脚本只得到
+`agent(call_key,prompt,options)`、`pipeline(items,mapper)` 和纯 JSON 计算，没有 filesystem、
+shell、network、environment、module loader 或 approval API。子进程使用 heap/stack/输入输出
+上限和 wall-clock deadline，停止时可直接终止。
+
+每个 `agent()` 都是普通 child `Run`。`Run` provenance 的可选 `child_key` 表示同一个 parent
+tool call 下的多个 child；Workflow 使用稳定 `call_key` 派生确定性 id，delegate 继续使用
+`child_key=None`，旧 id 不变。child 创建时冻结 prompt/input hash、实际 `max_turns`、agent
+definition digest 和 policy cap digest；重放复用 terminal child，同 key 输入变化则 conflict。
+Workflow Agent 看不到 `workflow` 自身，其他能力仍走正常 tool policy/approval。pause 只停止
+新 child 调度并请求 active child 安全暂停；再次 resolve 恢复。当前没有 WorkflowRun/journal、
+独立 workflow 查询或多进程接管。详见 ADR-021。
+
 ## CLI 与 IM
 
 TTY CLI 默认使用 `AsyncCLIWorkbench`。active invocation 期间的普通输入保存在 host
@@ -186,6 +201,8 @@ open batch 恢复；用户 action/form submit 作为原 `tool_call_id` 的结构
 提交，再显式 resume。
 pending `delegate` 也从同一 `/tool-requests` 投影恢复，但 renderer 不执行 child、更不能提交
 伪造结果；它只调用 `/delegate`，由宿主重新读取 durable parent invocation 并驱动 child。
+pending `workflow` 同理只调用 `/workflow`；runner 由应用 lifespan task group 持有，HTTP
+断开不停止脚本。完成结果由宿主落库后，renderer 再显式 resume parent。
 
 ## 明确未实现
 

@@ -55,6 +55,13 @@ shell 输出太长时，Knuth 会把完整 stdout / stderr 存到本地 artifact
 
 现在所有东西还是 in-process，但包已经按边界拆开：core、LLM、tool、runtime、CLI、AG-UI、IM host。以后某一层要换成服务进程，不需要重写整个项目。
 
+### 7. 动态 Workflow 不绕过运行时
+
+Knuth IM 支持经过显式审批的 JavaScript Workflow。脚本可以用稳定 `call_key` 并发调用多个
+Agent，但不能直接访问文件、shell、网络或环境变量；这些能力仍由 child Run 的普通工具和
+审批获得。Workflow Agent、结果和停止/暂停行为都复用现有 Run、ledger 与 policy，而不是
+另建一套不可观察的执行器。
+
 ## 包结构
 
 ```text
