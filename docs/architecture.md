@@ -139,6 +139,10 @@ queue 和非阻塞投递；溢出只关闭该订阅，并携带最后 durable cu
 结束时只关闭 producer，让 SSE 排空已缓冲的 approval/control event，再由连接所有者关闭
 receive 端。history 响应携带与消息快照一致的 `lastSeq`，IM 切回 RUNNING thread 后自动从该
 cursor reattach。详见 ADR-016。
+模型流中的 `model.tool_call.*` transient event 会被翻译为 AG-UI 的
+`TOOL_CALL_START/ARGS/END`，IM 在 JSON 尚未闭合时直接显示原始参数片段；durable
+`tool.batch_planned` 仍是丢失 transient delta 或历史 replay 时的 canonical fallback。工具
+只有在完整 JSON 严格解析、schema/policy/approval 通过后才会执行。
 
 ## 明确未实现
 

@@ -21,6 +21,9 @@ from knuth.core.events import (
     InferenceGenerationCompleted,
     InferenceReasoningCompleted,
     InferenceReasoningDelta,
+    InferenceToolCallCompleted,
+    InferenceToolCallDelta,
+    InferenceToolCallStarted,
 )
 from knuth.core.messages import (
     InferenceMessage,
@@ -89,8 +92,56 @@ class _ScriptedSpikeClient:
                     )
                 ],
             )
+            call = message.tool_calls[0]
+            yield InferenceToolCallStarted(
+                generation_id=gen,
+                seq=4,
+                run_id=config.run_id,
+                index=0,
+                id=call.tool_call_id,
+            )
+            yield InferenceToolCallDelta(
+                generation_id=gen,
+                seq=5,
+                run_id=config.run_id,
+                index=0,
+                id=call.tool_call_id,
+                name_delta="read_",
+            )
+            yield InferenceToolCallDelta(
+                generation_id=gen,
+                seq=6,
+                run_id=config.run_id,
+                index=0,
+                id=call.tool_call_id,
+                name_delta="file",
+            )
+            arguments_json = call.arguments_as_json()
+            split = arguments_json.index(":") + 1
+            yield InferenceToolCallDelta(
+                generation_id=gen,
+                seq=7,
+                run_id=config.run_id,
+                index=0,
+                id=call.tool_call_id,
+                arguments_json_delta=arguments_json[:split],
+            )
+            yield InferenceToolCallDelta(
+                generation_id=gen,
+                seq=8,
+                run_id=config.run_id,
+                index=0,
+                id=call.tool_call_id,
+                arguments_json_delta=arguments_json[split:],
+            )
+            yield InferenceToolCallCompleted(
+                generation_id=gen,
+                seq=9,
+                run_id=config.run_id,
+                tool_call=call,
+            )
             yield InferenceGenerationCompleted(
-                generation_id=gen, seq=4, run_id=config.run_id, message=message
+                generation_id=gen, seq=10, run_id=config.run_id, message=message
             )
             return
 
@@ -401,8 +452,12 @@ class AGUIM2Tests(unittest.TestCase):
         start_i = types.index("TOOL_CALL_START")
         self.assertEqual(events[start_i]["toolCallName"], "read_file")
         self.assertEqual(events[start_i]["toolCallId"], "call-1")
-        args_event = events[types.index("TOOL_CALL_ARGS")]
-        self.assertEqual(json.loads(args_event["delta"])["path"][-8:], "fact.txt")
+        self.assertEqual(types.count("TOOL_CALL_START"), 1)
+        self.assertEqual(types.count("TOOL_CALL_END"), 1)
+        args_events = [event for event in events if event["type"] == "TOOL_CALL_ARGS"]
+        self.assertEqual(len(args_events), 2)
+        streamed_args = "".join(event["delta"] for event in args_events)
+        self.assertEqual(json.loads(streamed_args)["path"][-8:], "fact.txt")
         result_event = events[types.index("TOOL_CALL_RESULT")]
         self.assertEqual(result_event["toolCallId"], "call-1")
         self.assertIn("hello", result_event["content"])

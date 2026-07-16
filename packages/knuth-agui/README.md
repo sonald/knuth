@@ -41,6 +41,9 @@ FastAPI lifespan 同时持有 `AgentRuntime.host_lifespan()`，因此 skill watc
 `knuth.subscription_overflow {afterSeq}`，前端按 cursor 自动 attach；durable event 不丢，
 transient delta 仍是 best effort。`RUNNING` 且本进程没有 live session 时 attach 返回 409，
 不会在缺少 lease/fencing 时自动恢复。
+live 连接会把 transient `model.tool_call.*` 增量转成 AG-UI tool call 参数流；如果 provider
+不提供增量、连接中途丢失或正在 replay，则由 durable `tool.batch_planned` 输出完整调用，
+同一连接不会重复投影两份工具卡片。
 
 `threadId` / `runId` 进入 durable state 前必须匹配 `run_[A-Za-z0-9_-]{1,80}`。
 AG-UI client tools 通过 host 注册的 `AGUIClientToolProvider` 按 run 隔离；每次新 invocation

@@ -2452,6 +2452,7 @@ function toolPresentation(
 
 function ToolCard({ item }: { item: TimelineItem }) {
   const name = item.title;
+  const rawArgs = item.args ?? "";
   const args = parseArgs(item.args);
   const result = item.result?.trim() ?? "";
   const present = toolPresentation(name, args);
@@ -2470,7 +2471,13 @@ function ToolCard({ item }: { item: TimelineItem }) {
         </span>
         {statusChip(item.status, item.label)}
       </div>
-      <ToolBody name={name} args={args} result={result} status={item.status} />
+      <ToolBody
+        name={name}
+        args={args}
+        rawArgs={rawArgs}
+        result={result}
+        status={item.status}
+      />
     </div>
   );
 }
@@ -2478,16 +2485,22 @@ function ToolCard({ item }: { item: TimelineItem }) {
 function ToolBody({
   name,
   args,
+  rawArgs,
   result,
   status,
 }: {
   name: string;
   args: Record<string, unknown>;
+  rawArgs: string;
   result: string;
   status: TimelineStatus;
 }) {
   if (status === "running" && !result) {
-    return null;
+    return rawArgs ? (
+      <div className="toolBody">
+        <pre className="io">{formatJsonish(rawArgs)}</pre>
+      </div>
+    ) : null;
   }
 
   if ((name === "shell" || name === "python") && result) {

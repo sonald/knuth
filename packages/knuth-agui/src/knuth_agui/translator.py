@@ -8,11 +8,9 @@ small state machine that adds those brackets.
 
 Design choices:
 
-* Tool calls are driven from the durable ``tool.batch_planned`` event, which
-  always carries the full name + arguments, rather than from the transient
-  ``model.tool_call.*`` deltas. This is always correct regardless of whether
-  the provider streams tool arguments. Token-level argument streaming (using
-  the transient deltas) is a later enhancement, not a correctness gap.
+* Live tool arguments are forwarded from transient ``model.tool_call.*``
+  events. The durable ``tool.batch_planned`` event remains the canonical
+  fallback for replay and providers that do not stream arguments.
 * Exactly one terminal event is emitted, at ``run.invocation.ended``. Mid-run
   ``model.failed`` only closes open regions; the loop may still recover.
 * Knuth's ``approval.requested`` is surfaced as an AG-UI CUSTOM event so a
@@ -24,6 +22,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from dataclasses import dataclass
 from uuid import uuid4
 
 from knuth.core.events import (
@@ -32,6 +31,9 @@ from knuth.core.events import (
     ModelCompleted,
     ModelReasoningCompleted,
     ModelReasoningDelta,
+    ModelToolCallCompleted,
+    ModelToolCallDelta,
+    ModelToolCallStarted,
     RuntimeEvent,
     RunInvocationEnded,
     RunInvocationStarted,
@@ -46,12 +48,24 @@ from knuth_agui import events as ag
 _AGUIHandler = Callable[..., list[ag.AGUIEvent]]
 
 
+@dataclass
+class _ToolCallProgress:
+    tool_call_id: str | None = None
+    name: str = ""
+    arguments_json: str = ""
+    emitted_arguments_chars: int = 0
+    started: bool = False
+    ended: bool = False
+
+
 class AGUITranslator:
     def __init__(self, thread_id: str, run_id: str) -> None:
         self.thread_id = thread_id
         self.run_id = run_id
         self._text_message_id: str | None = None
         self._thinking_open = False
+        self._tool_calls: dict[int, _ToolCallProgress] = {}
+        self._streamed_tool_call_ids: set[str] = set()
         self._dispatch: dict[str, _AGUIHandler] = {
             "run.invocation.started": self._on_run_started,
             "run.invocation.ended": self._on_run_ended,
@@ -59,6 +73,9 @@ class AGUITranslator:
             "model.completed": self._on_model_completed,
             "model.reasoning.delta": self._on_reasoning_delta,
             "model.reasoning.completed": self._on_reasoning_completed,
+            "model.tool_call.started": self._on_tool_call_started,
+            "model.tool_call.delta": self._on_tool_call_delta,
+            "model.tool_call.completed": self._on_tool_call_completed,
             "tool.batch_planned": self._on_batch_planned,
             "tool.invocation_awaiting_external_result": (
                 self._on_tool_awaiting_external_result
@@ -94,6 +111,51 @@ class AGUITranslator:
 
     def _close_open(self) -> list[ag.AGUIEvent]:
         return self._close_thinking() + self._close_text()
+
+    def _tool_call(
+        self, index: int, tool_call_id: str | None = None
+    ) -> _ToolCallProgress:
+        state = self._tool_calls.get(index)
+        if state is None or state.ended:
+            state = _ToolCallProgress()
+            self._tool_calls[index] = state
+        if tool_call_id is not None:
+            state.tool_call_id = tool_call_id
+        return state
+
+    def _emit_tool_call(
+        self, state: _ToolCallProgress, *, finish: bool = False
+    ) -> list[ag.AGUIEvent]:
+        if state.ended:
+            return []
+        out: list[ag.AGUIEvent] = []
+        if (
+            not state.started
+            and state.tool_call_id is not None
+            and state.name
+            and (state.arguments_json or finish)
+        ):
+            out += self._close_open()
+            out.append(ag.tool_call_start(state.tool_call_id, state.name))
+            state.started = True
+        if (
+            state.started
+            and state.emitted_arguments_chars < len(state.arguments_json)
+        ):
+            assert state.tool_call_id is not None
+            out.append(
+                ag.tool_call_args(
+                    state.tool_call_id,
+                    state.arguments_json[state.emitted_arguments_chars :],
+                )
+            )
+            state.emitted_arguments_chars = len(state.arguments_json)
+        if finish and state.started:
+            assert state.tool_call_id is not None
+            out.append(ag.tool_call_end(state.tool_call_id))
+            state.ended = True
+            self._streamed_tool_call_ids.add(state.tool_call_id)
+        return out
 
     # -- handlers ----------------------------------------------------------
 
@@ -135,9 +197,44 @@ class AGUITranslator:
         out += self._close_text()
         return out
 
+    def _on_tool_call_started(
+        self, event: ModelToolCallStarted
+    ) -> list[ag.AGUIEvent]:
+        self._tool_call(event.index, event.tool_call_id)
+        return []
+
+    def _on_tool_call_delta(self, event: ModelToolCallDelta) -> list[ag.AGUIEvent]:
+        state = self._tool_call(event.index, event.tool_call_id)
+        if event.name_delta:
+            state.name += event.name_delta
+        if event.arguments_json_delta:
+            state.arguments_json += event.arguments_json_delta
+        return self._emit_tool_call(state)
+
+    def _on_tool_call_completed(
+        self, event: ModelToolCallCompleted
+    ) -> list[ag.AGUIEvent]:
+        call = event.tool_call
+        state = self._tool_call(call.index, call.effective_id)
+        state.name = call.name
+        if not state.arguments_json:
+            state.arguments_json = call.arguments_as_json()
+        return self._emit_tool_call(state, finish=True)
+
     def _on_batch_planned(self, event: ToolBatchPlanned) -> list[ag.AGUIEvent]:
         out = self._close_open()
         for call in event.calls:
+            if call.tool_call_id in self._streamed_tool_call_ids:
+                continue
+            state = self._tool_calls.get(call.index)
+            if state is not None and state.started and not state.ended:
+                state.tool_call_id = call.tool_call_id
+                state.name = call.name
+                canonical_args = json.dumps(call.args, ensure_ascii=False)
+                if canonical_args.startswith(state.arguments_json):
+                    state.arguments_json = canonical_args
+                out += self._emit_tool_call(state, finish=True)
+                continue
             out.append(ag.tool_call_start(call.tool_call_id, call.name))
             out.append(
                 ag.tool_call_args(call.tool_call_id, json.dumps(call.args, ensure_ascii=False))
