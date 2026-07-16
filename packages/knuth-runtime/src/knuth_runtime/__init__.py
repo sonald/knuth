@@ -62,6 +62,12 @@ from knuth_runtime.projection_checkpoint import (
     ProjectionCheckpointPolicy,
     ProjectionCheckpointWriter,
 )
+from knuth_runtime.policy import (
+    AutoClassifier,
+    HardDenyChecker,
+    PolicyEngine,
+    ToolPolicyRule,
+)
 from knuth_runtime.result import RunResult
 from knuth_runtime.session import RunSession
 
@@ -69,6 +75,7 @@ __all__ = [
     "AgentRuntime",
     "Approval",
     "ApprovalStatus",
+    "AutoClassifier",
     "ContextCompactionMiddleware",
     "ContextRedactor",
     "CrashRecoveryReport",
@@ -77,6 +84,7 @@ __all__ = [
     "DebugEventSink",
     "EventRedactor",
     "FilesystemArtifactStore",
+    "HardDenyChecker",
     "InterruptController",
     "LedgerError",
     "MemoryRunLedger",
@@ -87,6 +95,7 @@ __all__ = [
     "MessageMiddlewareRunner",
     "ObservationCondensationMiddleware",
     "OpenToolBatch",
+    "PolicyEngine",
     "ProjectionCheckpointPolicy",
     "ProjectionCheckpointWriter",
     "RefoldStats",
@@ -109,6 +118,7 @@ __all__ = [
     "SystemSectionProvider",
     "ToolInvocation",
     "ToolInvocationStatus",
+    "ToolPolicyRule",
     "build_default_runtime",
     "build_memory_runtime",
     "build_sqlite_runtime",

@@ -501,10 +501,10 @@ class AsyncCLIWorkbenchController:
             return
         if choice in {"approve", "yes", "y"}:
             for approval in approvals:
-                await self.runtime.approve(approval.id)
+                await self.runtime.approve(approval.id, actor="cli:user")
         else:
             for approval in approvals:
-                await self.runtime.deny(approval.id)
+                await self.runtime.deny(approval.id, actor="cli:user")
         await self._drive_resume(self.current_run_id)
 
     async def _cancel_current_run(self) -> None:

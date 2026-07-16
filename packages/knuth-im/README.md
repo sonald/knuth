@@ -4,7 +4,8 @@ Knuth IM 的 host/runtime 装配层。它负责环境、模型配置、SQLite le
 server tools、AG-UI client-tool provider 和进程入口，再把构造好的 `AgentRuntime` 交给
 `knuth-agui.create_app(...)`。
 
-默认 server tools 与 CLI 一致；危险工具继续经过 runtime policy/approval。
+默认 server tools 与 CLI 一致；危险工具继续经过 runtime policy/approval。请求级 client
+tool 没有宿主可信规则时也默认先审批，不能通过 manifest 自报低风险获权。
 
 ## 运行
 

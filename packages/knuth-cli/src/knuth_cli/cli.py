@@ -130,13 +130,13 @@ async def _handle_tools(runtime: AgentRuntime, args: argparse.Namespace) -> int:
 
 
 async def _handle_approve(runtime: AgentRuntime, args: argparse.Namespace) -> int:
-    approval = await runtime.approve(args.approval_id)
+    approval = await runtime.approve(args.approval_id, actor="cli:user")
     sys.stdout.write(f"{approval.id}\t{approval.status.value}\n")
     return 0
 
 
 async def _handle_deny(runtime: AgentRuntime, args: argparse.Namespace) -> int:
-    approval = await runtime.deny(args.approval_id)
+    approval = await runtime.deny(args.approval_id, actor="cli:user")
     sys.stdout.write(f"{approval.id}\t{approval.status.value}\n")
     return 0
 

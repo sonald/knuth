@@ -190,6 +190,10 @@ class ToolProposedDraft(RuntimeEventDraftBase):
     decision: ToolCallDecision
     effect: ToolEffect = ToolEffect.READ
     risk: ToolRisk = ToolRisk.LOW
+    decision_source: str = "legacy"
+    decision_reason: str = "legacy proposal without decision audit"
+    policy_digest: str = "legacy"
+    binding_digest: str | None = None
     error: ErrorInfo | None = None
 
 
@@ -235,6 +239,9 @@ class ToolInvocationCompletedDraft(RuntimeEventDraftBase):
     raw_artifacts: list[str] = Field(default_factory=list)
     self_condensed: bool = False
     tool_status: str | None = None
+    policy_decision_source: str | None = None
+    policy_reason: str | None = None
+    policy_digest: str | None = None
 
 
 class ToolInvocationMarkedUnknownDraft(RuntimeEventDraftBase):

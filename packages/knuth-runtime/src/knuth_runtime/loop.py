@@ -56,7 +56,7 @@ from knuth.core.runtime_events import (
 )
 from knuth.core.types import ErrorInfo, RunStatus
 from knuth_llmd import InferenceConfig, InferenceRuntimeOptions
-from knuth_toold.broker import ToolBindingError
+from knuth_toold.broker import ToolBindingError, ToolPolicyError
 
 from knuth_runtime.context import RunContext
 from knuth_runtime.interrupts import shielded_ledger_writes
@@ -498,12 +498,12 @@ async def _drive_open_batch(
     for inv in batch.by_status(ToolInvocationStatus.PROPOSED):
         try:
             proposal = await services.tool_broker.propose(inv)
-        except ToolBindingError as exc:
+        except (ToolBindingError, ToolPolicyError) as exc:
             await invocation.emit(
                 RunPausedDraft(
                     reason=(
                         f"{exc.code}: tool call {inv.tool_call_id} cannot be"
-                        " proposed against a changed binding"
+                        " proposed until binding and policy state are available"
                     )
                 )
             )
@@ -514,6 +514,10 @@ async def _drive_open_batch(
                 decision=proposal.decision,
                 effect=proposal.effect,
                 risk=proposal.risk,
+                decision_source=proposal.decision_source,
+                decision_reason=proposal.decision_reason,
+                policy_digest=proposal.policy_digest,
+                binding_digest=proposal.binding_digest,
                 error=proposal.error,
             )
         )
@@ -607,6 +611,36 @@ async def _drive_open_batch(
                 )
             )
             return RunStatus.PAUSED
+
+        try:
+            hard_denial = await services.tool_broker.check_hard_denial(inv, binding)
+        except ToolPolicyError as exc:
+            await invocation.emit(
+                RunPausedDraft(
+                    reason=(
+                        f"{exc.code}: tool call {inv.tool_call_id} cannot execute"
+                        " until hard-deny policy state is available"
+                    )
+                )
+            )
+            return RunStatus.PAUSED
+        if hard_denial is not None:
+            completion = ToolInvocationCompletedDraft(
+                tool_call_id=inv.tool_call_id,
+                tool_name=inv.tool_name,
+                outcome="denied",
+                observation=(
+                    "Tool call denied before execution because policy changed: "
+                    f"{hard_denial.decision_reason}"
+                ),
+                tool_status="policy_changed",
+                policy_decision_source=hard_denial.decision_source,
+                policy_reason=hard_denial.decision_reason,
+                policy_digest=hard_denial.policy_digest,
+            )
+            await invocation.emit(completion)
+            await _run_after_tool_result_committed(invocation)
+            continue
 
         if await services.tool_broker.awaits_external_result(inv, binding):
             await invocation.emit(

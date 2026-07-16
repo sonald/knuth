@@ -2,6 +2,8 @@
 
 Knuth IM 的 Next.js timeline UI 与 Electron 桌面壳。前端通过 `@ag-ui/client` 直连
 `knuth-agui`，展示 durable history、审批、工具状态和内置 `browser_context` client tool。
+未知 client tool 先显示逐次审批卡；前端不提供“Approve all”自动点击，真正 Auto Mode 由
+宿主 policy 配置。
 切回 `WAITING_TOOL_RESULT` 会话时，前端从 ledger 投影恢复 client-tool request，提交结果后
 显式恢复同一个 run；SSE 通知丢失不会把会话永久留在等待态。
 

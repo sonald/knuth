@@ -772,9 +772,31 @@ class AGUIM2Tests(unittest.TestCase):
             self.assertIn("browser_context", scripted_client.seen_tool_names[0])
             self.assertIn("TOOL_CALL_START", first_types)
             self.assertIn("CUSTOM", first_types)
-            custom = next(
+            approval = next(
                 event
                 for event in first
+                if event["type"] == "CUSTOM"
+                and event["name"] == "knuth.approval_requested"
+            )
+            approved = client.post(
+                "/approve",
+                json={
+                    "approvalId": approval["value"]["approvalId"],
+                    "decision": "approved",
+                },
+            )
+            self.assertEqual(approved.status_code, 200, approved.text)
+            waiting = self._post_agent(
+                client,
+                {
+                    "threadId": run_id,
+                    "messages": [],
+                    "tools": [_BROWSER_CONTEXT_TOOL],
+                },
+            )
+            custom = next(
+                event
+                for event in waiting
                 if event["type"] == "CUSTOM"
                 and event["name"] == "knuth.tool_result_required"
             )
@@ -906,17 +928,40 @@ class AGUIM2Tests(unittest.TestCase):
                     for event in first
                     if event["type"] == "TOOL_CALL_RESULT"
                 ]
-                self.assertEqual(result_ids, ["local-call-1"])
+                self.assertEqual(result_ids, [])
+                approval = next(
+                    event
+                    for event in first
+                    if event["type"] == "CUSTOM"
+                    and event["name"] == "knuth.approval_requested"
+                )
+                approved = client.post(
+                    "/approve",
+                    json={
+                        "approvalId": approval["value"]["approvalId"],
+                        "decision": "approved",
+                    },
+                )
+                self.assertEqual(approved.status_code, 200, approved.text)
+                waiting = self._post_agent(
+                    client,
+                    {
+                        "threadId": run_id,
+                        "messages": [],
+                        "tools": [_BROWSER_CONTEXT_TOOL],
+                    },
+                )
                 waiting_index = next(
                     index
-                    for index, event in enumerate(first)
+                    for index, event in enumerate(waiting)
                     if event["type"] == "CUSTOM"
                     and event["name"] == "knuth.tool_result_required"
                 )
                 local_result_index = next(
                     index
-                    for index, event in enumerate(first)
+                    for index, event in enumerate(waiting)
                     if event["type"] == "TOOL_CALL_RESULT"
+                    and event["toolCallId"] == "local-call-1"
                 )
                 self.assertLess(local_result_index, waiting_index)
 
@@ -1023,6 +1068,10 @@ class AGUIM2Tests(unittest.TestCase):
             len([event for event in durable if event.type == "approval.resolved"]),
             1,
         )
+        resolved = next(
+            event for event in durable if event.type == "approval.resolved"
+        )
+        self.assertEqual(resolved.resolved_by, "web:user")
 
     def test_reopening_waiting_approval_thread_returns_409_not_failed_stream(
         self,

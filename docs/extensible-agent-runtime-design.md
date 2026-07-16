@@ -174,7 +174,7 @@ workflow 引入独立脚本依赖、独立 host 或独立发布需求时，才�
 - `start(prompt, ...) -> RunSession`；
 - `continue_run(run_id, prompt, ...) -> RunSession`；
 - `resume(run_id, ...) -> RunSession`；
-- `approve/deny`，后续可收敛为带 actor 的 `resolve_approval`；
+- `resolve_approval(approval_id, decision, actor)`，以及要求 actor 的 `approve/deny` 便捷入口；
 - `submit_tool_result`；
 - 显式 crash recovery。
 
@@ -1000,19 +1000,21 @@ ledger 实现、middleware patch、projection writer、interrupt controller 等�
 | ADR-011 Projection checkpoint | 保持 | checkpoint 仍只是读取缓存，不是 run snapshot |
 | ADR-012 Async CLI | 基本无关 | CLI 作为 host 使用新的 control/feed API |
 | ADR-013 AG-UI lifecycle | 部分保持、部分拟修订 | 保持 SSE 只订阅；client tools 改为 run-scoped，产品流补 replay+tail |
+| ADR-014 工具 binding 冻结 | 保持 | model request、planned call、proposal 与执行使用同一 binding digest |
+| ADR-015 宿主工具策略 | 保持 | trusted policy、Auto Mode、hard-deny recheck 与 approval actor 已落地 |
 
 实施以下变化前应分别新增或修订 ADR：
 
-1. 原子 entry/model outcome 与 cooperative pause；
-2. run-scoped tool binding 和 host-owned policy；
-3. durable cursor feed 与非阻塞 UI fanout；
-4. child run provenance 与 background supervisor；
-5. durable script workflow/journal；
-6. lease/fencing。
+1. durable cursor feed 与非阻塞 UI fanout；
+2. child run provenance 与 background supervisor；
+3. durable script workflow/journal；
+4. lease/fencing。
 
 ## 19. 分阶段实施
 
 ### Phase 1：运行正确性
+
+当前状态：已实现。
 
 范围：
 
@@ -1027,6 +1029,8 @@ ledger 实现、middleware patch、projection writer、interrupt controller 等�
 完成条件：任意 fault injection 点都不能留下 reducer 无法恢复的半套状态。
 
 ### Phase 2：工具与权限边界
+
+当前状态：已实现（ADR-014、ADR-015）。
 
 范围：
 

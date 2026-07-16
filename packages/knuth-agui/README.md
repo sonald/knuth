@@ -33,6 +33,8 @@ SSE 断开只取消订阅，不终止 live invocation。生命周期语义见
 AG-UI client tools 通过 host 注册的 `AGUIClientToolProvider` 按 run 隔离；每次新 invocation
 用请求中的完整 `tools` 集合替换该 run 当前 catalog，附着 live stream 不修改 catalog。实时
 `knuth.tool_result_required` 只负责唤醒前端；刷新、切换会话或进程重启后以前述只读端点为准。
+client tool 默认属于 unknown/untrusted binding，先产生 durable approval；批准并显式继续
+`/agent` 后才进入 `WAITING_TOOL_RESULT`。Web resolution 固定记录 actor `web:user`。
 
 ## 测试
 

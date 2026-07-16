@@ -608,10 +608,10 @@ def create_app(
                 detail="approvalId and decision=approved|denied are required",
             )
         try:
-            approval = (
-                await runtime.approve(approval_id)
-                if decision == "approved"
-                else await runtime.deny(approval_id)
+            approval = await runtime.resolve_approval(
+                approval_id,
+                decision,
+                actor="web:user",
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="approval not found") from exc

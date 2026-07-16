@@ -2036,7 +2036,9 @@ class EventDrivenRuntimeTests(unittest.TestCase):
                 pending[0].args_hash,
                 args_hash_for({"path": target, "content": "hello"}),
             )
-            anyio.run(runtime.approve, pending[0].id)
+            anyio.run(
+                lambda: runtime.approve(pending[0].id, actor="test:user")
+            )
 
             async def resume():
                 async with runtime.resume(first.run_id) as session:
@@ -2102,7 +2104,7 @@ class EventDrivenRuntimeTests(unittest.TestCase):
             )
             first = await runtime.run_once("write")
             pending = await runtime.pending_approvals(first.run_id)
-            await runtime.approve(pending[0].id)
+            await runtime.approve(pending[0].id, actor="test:user")
 
             provider.revision = "v2"
             async with runtime.resume(first.run_id) as session:
@@ -2171,9 +2173,13 @@ class EventDrivenRuntimeTests(unittest.TestCase):
             async def resolve(decision: str) -> None:
                 try:
                     approval = (
-                        await runtime.approve(approval_id)
+                        await runtime.approve(
+                            approval_id, actor=f"test:{decision}"
+                        )
                         if decision == "approved"
-                        else await runtime.deny(approval_id)
+                        else await runtime.deny(
+                            approval_id, actor=f"test:{decision}"
+                        )
                     )
                 except LedgerError as exc:
                     outcomes.append(f"conflict:{exc}")
@@ -2199,6 +2205,7 @@ class EventDrivenRuntimeTests(unittest.TestCase):
             len([item for item in outcomes if item.startswith("conflict:")]), 1
         )
         self.assertIn(approval.status.value, {"approved", "denied"})
+        self.assertEqual(approval.resolved_by, f"test:{approval.status.value}")
         self.assertEqual(
             len([event for event in events if event.type == "approval.resolved"]),
             1,
@@ -2239,7 +2246,11 @@ class EventDrivenRuntimeTests(unittest.TestCase):
                 inference_config=InferenceConfig(),
                 db_path=db_path,
             )
-            anyio.run(approve_runtime.approve, pending[0].id)
+            anyio.run(
+                lambda: approve_runtime.approve(
+                    pending[0].id, actor="test:user"
+                )
+            )
 
             resume_runtime = build_sqlite_runtime(
                 inference_client=ScriptedInferenceClient(
@@ -2317,7 +2328,7 @@ class EventDrivenRuntimeTests(unittest.TestCase):
         self.assertEqual(first.status, RunStatus.WAITING_APPROVAL)
         pending = anyio.run(runtime.pending_approvals, first.run_id)
         self.assertEqual(len(pending), 1)
-        anyio.run(runtime.deny, pending[0].id)
+        anyio.run(lambda: runtime.deny(pending[0].id, actor="test:user"))
 
         async def resume():
             async with runtime.resume(first.run_id) as session:
@@ -2455,7 +2466,7 @@ class EventDrivenRuntimeTests(unittest.TestCase):
         pending = anyio.run(runtime.pending_approvals, first.run_id)
         self.assertEqual(first.status, RunStatus.WAITING_APPROVAL)
         self.assertEqual(len(pending), 1)
-        anyio.run(runtime.approve, pending[0].id)
+        anyio.run(lambda: runtime.approve(pending[0].id, actor="test:user"))
 
         async def resume():
             async with runtime.resume(first.run_id) as session:

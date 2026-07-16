@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import io
 import unittest
-from contextlib import redirect_stdout
-from unittest.mock import patch
 
 import anyio
 from rich.console import Console
@@ -92,7 +90,7 @@ class ApprovalCtrlCTests(unittest.TestCase):
             # Run a turn that lands on WAITING_APPROVAL, then hit Ctrl-C at the
             # approval prompt.
             run_id, result = await repl._run_turn(
-                runtime, console, "write x", None, set(), prompt_input
+                runtime, console, "write x", None, prompt_input
             )
             status = await runtime.status(run_id)
             events = await runtime.events(run_id)
@@ -126,7 +124,6 @@ class ApprovalCtrlCTests(unittest.TestCase):
                 console,
                 "write x",
                 None,
-                set(),
                 _FakePromptInput(approvals=[InputResult.cancelled()]),
             )
             # Re-enter: reentry must re-show the pending approval. We feed a
@@ -134,7 +131,6 @@ class ApprovalCtrlCTests(unittest.TestCase):
             adopted = await repl._reenter_actionable(
                 runtime,
                 console,
-                set(),
                 _FakePromptInput(approvals=[InputResult.cancelled()]),
             )
             return adopted, buffer.getvalue()
@@ -180,7 +176,7 @@ class ReentryStatusTests(unittest.TestCase):
             )
             console, buffer = _console()
             adopted = await repl._reenter_actionable(
-                runtime, console, set(), _FakePromptInput()
+                runtime, console, _FakePromptInput()
             )
             status = await runtime.status(run.id)
             return adopted, status, buffer.getvalue()
@@ -205,7 +201,7 @@ class ReentryStatusTests(unittest.TestCase):
             runtime = _Runtime()
             console, buffer = _console()
             adopted = await repl._handle_slash(
-                runtime, console, "/resume run-1", None, set(), _FakePromptInput()
+                runtime, console, "/resume run-1", None, _FakePromptInput()
             )
             return adopted, runtime.resume_called, buffer.getvalue()
 

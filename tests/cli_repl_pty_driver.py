@@ -79,13 +79,13 @@ class FakeRuntime:
     async def status(self, run_id: str):
         return RunStatus.SUCCEEDED
 
-    async def approve(self, approval_id: str):
+    async def approve(self, approval_id: str, *, actor=None):
         self._approvals = [
             approval for approval in self._approvals if approval.id != approval_id
         ]
         return SimpleNamespace(id=approval_id)
 
-    async def deny(self, approval_id: str):
+    async def deny(self, approval_id: str, *, actor=None):
         self._approvals = [
             approval for approval in self._approvals if approval.id != approval_id
         ]

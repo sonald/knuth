@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any, Protocol
 
 import anyio
 from jsonschema import ValidationError, validate
+from pydantic import Field
 
 from knuth.core.artifacts import ArtifactSinkProvider
 from knuth.core.interrupts import InterruptSignal
@@ -17,8 +20,17 @@ from knuth.core.invocations import (
 from knuth.core.tools import ToolExecutionResult, ToolResult
 from knuth.core.types import ErrorInfo, KnuthModel
 
-from knuth_toold.base import ToolManifest, ToolRuntimeContext
+from knuth_toold.base import ToolRuntimeContext
 from knuth_toold.registry import ToolBinding, ToolCatalogSnapshot, ToolRegistry
+
+
+def _audit_digest(label: str) -> str:
+    encoded = json.dumps(
+        {"policy": label},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 class ToolBindingError(RuntimeError):
@@ -29,8 +41,21 @@ class ToolBindingError(RuntimeError):
         self.code = code
 
 
+class ToolPolicyError(RuntimeError):
+    """Trusted policy state could not be evaluated safely."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 class PolicyDecision(KnuthModel):
     decision: ToolCallDecision
+    effect: ToolEffect
+    risk: ToolRisk
+    decision_source: str = Field(min_length=1)
+    decision_reason: str = Field(min_length=1)
+    policy_digest: str = Field(min_length=1)
     error: ErrorInfo | None = None
     approval_title: str | None = None
     approval_reason: str | None = None
@@ -40,9 +65,17 @@ class PolicyEngine(Protocol):
     async def evaluate_tool_call(
         self,
         run_id: str,
-        manifest: ToolManifest,
+        binding: ToolBinding,
         args: dict[str, Any],
     ) -> PolicyDecision:
+        ...
+
+    async def check_hard_denial(
+        self,
+        run_id: str,
+        binding: ToolBinding,
+        args: dict[str, Any],
+    ) -> PolicyDecision | None:
         ...
 
 
@@ -50,19 +83,68 @@ class AllowAllPolicy:
     async def evaluate_tool_call(
         self,
         run_id: str,
-        manifest: ToolManifest,
+        binding: ToolBinding,
         args: dict[str, Any],
     ) -> PolicyDecision:
-        return PolicyDecision(decision=ToolCallDecision.ALLOWED)
+        manifest = binding.manifest
+        return PolicyDecision(
+            decision=ToolCallDecision.ALLOWED,
+            effect=manifest.effect,
+            risk=manifest.risk,
+            decision_source="host_allow_all",
+            decision_reason="the host explicitly installed AllowAllPolicy",
+            policy_digest=_audit_digest("host_allow_all:v1"),
+        )
+
+    async def check_hard_denial(
+        self,
+        run_id: str,
+        binding: ToolBinding,
+        args: dict[str, Any],
+    ) -> PolicyDecision | None:
+        return None
+
+
+class _AskUnknownPolicy:
+    """Fail-safe broker default for hosts that did not install a policy."""
+
+    async def evaluate_tool_call(
+        self,
+        run_id: str,
+        binding: ToolBinding,
+        args: dict[str, Any],
+    ) -> PolicyDecision:
+        return PolicyDecision(
+            decision=ToolCallDecision.REQUIRES_APPROVAL,
+            effect=ToolEffect.DANGEROUS,
+            risk=ToolRisk.HIGH,
+            decision_source="unknown_binding",
+            decision_reason="the host did not install a trusted rule for this binding",
+            policy_digest=_audit_digest("ask_unknown:v1"),
+            approval_title=f"Approve untrusted tool call: {binding.manifest.name}",
+            approval_reason="Unknown tool bindings require explicit approval.",
+        )
+
+    async def check_hard_denial(
+        self,
+        run_id: str,
+        binding: ToolBinding,
+        args: dict[str, Any],
+    ) -> PolicyDecision | None:
+        return None
 
 
 class ToolProposal(KnuthModel):
-    """Outcome of proposing one tool call: policy decision plus manifest facts."""
+    """Auditable proposal outcome produced from one frozen binding."""
 
     tool_name: str
     decision: ToolCallDecision
     effect: ToolEffect = ToolEffect.READ
     risk: ToolRisk = ToolRisk.LOW
+    decision_source: str = Field(min_length=1)
+    decision_reason: str = Field(min_length=1)
+    policy_digest: str = Field(min_length=1)
+    binding_digest: str | None = None
     error: ErrorInfo | None = None
     approval_title: str | None = None
     approval_reason: str | None = None
@@ -82,7 +164,9 @@ class ToolBroker:
         artifact_sink_provider: ArtifactSinkProvider | None = None,
     ) -> None:
         self.registry = registry
-        self.policy_engine = policy_engine or AllowAllPolicy()
+        self.policy_engine = (
+            policy_engine if policy_engine is not None else _AskUnknownPolicy()
+        )
         self.artifact_sink_provider = artifact_sink_provider
 
     async def list_visible_tools(self, run_id: str) -> list[dict[str, Any]]:
@@ -102,6 +186,12 @@ class ToolBroker:
             return ToolProposal(
                 tool_name=invocation.tool_name,
                 decision=ToolCallDecision.DENIED,
+                effect=ToolEffect.DANGEROUS,
+                risk=ToolRisk.HIGH,
+                decision_source="registry",
+                decision_reason="the planned tool binding is unavailable",
+                policy_digest=_audit_digest("registry_tool_not_found:v1"),
+                binding_digest=invocation.binding_digest,
                 error=ErrorInfo(
                     code="tool_not_found",
                     message=f"Tool not found: {invocation.tool_name}",
@@ -116,24 +206,38 @@ class ToolBroker:
             return ToolProposal(
                 tool_name=invocation.tool_name,
                 decision=ToolCallDecision.DENIED,
-                effect=manifest.effect,
-                risk=manifest.risk,
+                effect=ToolEffect.DANGEROUS,
+                risk=ToolRisk.HIGH,
+                decision_source="schema",
+                decision_reason="arguments do not satisfy the frozen tool schema",
+                policy_digest=_audit_digest("frozen_schema_validation:v1"),
+                binding_digest=binding.digest,
                 error=ErrorInfo(
                     code="invalid_tool_arguments",
                     message=exc.message,
                     retryable=True,
                 ),
             )
-        decision = await self.policy_engine.evaluate_tool_call(
-            run_id=invocation.run_id,
-            manifest=manifest,
-            args=invocation.args,
-        )
+        try:
+            decision = await self.policy_engine.evaluate_tool_call(
+                run_id=invocation.run_id,
+                binding=binding,
+                args=invocation.args,
+            )
+        except Exception as exc:
+            raise ToolPolicyError(
+                "tool_policy_unavailable",
+                f"Tool policy could not be evaluated: {type(exc).__name__}",
+            ) from exc
         return ToolProposal(
             tool_name=invocation.tool_name,
             decision=decision.decision,
-            effect=manifest.effect,
-            risk=manifest.risk,
+            effect=decision.effect,
+            risk=decision.risk,
+            decision_source=decision.decision_source,
+            decision_reason=decision.decision_reason,
+            policy_digest=decision.policy_digest,
+            binding_digest=binding.digest,
             error=decision.error,
             approval_title=decision.approval_title,
             approval_reason=decision.approval_reason,
@@ -169,6 +273,37 @@ class ToolBroker:
             )
         self._require_planned_binding(invocation, binding)
         return binding
+
+    async def check_hard_denial(
+        self,
+        invocation: ToolInvocation,
+        binding: ToolBinding,
+    ) -> PolicyDecision | None:
+        """Re-evaluate only non-bypassable deny rules before side effects."""
+        self._require_planned_binding(invocation, binding)
+        checker = getattr(self.policy_engine, "check_hard_denial", None)
+        if checker is None:
+            raise ToolPolicyError(
+                "tool_policy_recheck_unsupported",
+                "Tool policy does not support execution-time hard-deny checks",
+            )
+        try:
+            decision = await checker(
+                run_id=invocation.run_id,
+                binding=binding,
+                args=invocation.args,
+            )
+        except Exception as exc:
+            raise ToolPolicyError(
+                "tool_policy_recheck_unavailable",
+                f"Hard-deny policy could not be evaluated: {type(exc).__name__}",
+            ) from exc
+        if decision is not None and decision.decision != ToolCallDecision.DENIED:
+            raise ToolPolicyError(
+                "invalid_hard_denial_result",
+                "Hard-deny recheck returned a non-denied decision",
+            )
+        return decision
 
     def release_run_bindings(self, run_id: str) -> None:
         self.registry.release_run(run_id)
@@ -260,7 +395,9 @@ class ToolBroker:
             # the cooperative graceful path, e.g. a tool that caught its own
             # wakeup and re-raised a domain error.
             if signal is not None and signal.interrupted:
-                return self._interrupt_fallback(manifest, exc)
+                return self._interrupt_fallback(
+                    invocation.tool_name, invocation.effect, exc
+                )
             return ToolExecutionResult.failed(
                 ToolResult.from_error(exc.__class__.__name__, str(exc))
             )
@@ -293,19 +430,19 @@ class ToolBroker:
 
     @staticmethod
     def _interrupt_fallback(
-        manifest: ToolManifest, exc: BaseException
+        tool_name: str, effect: ToolEffect, exc: BaseException
     ) -> ToolExecutionResult:
-        if manifest.effect in EXTERNAL_EFFECTS:
+        if effect in EXTERNAL_EFFECTS:
             return ToolExecutionResult.unknown(
                 reason=(
-                    f"{manifest.name} was interrupted by user stop and could not"
+                    f"{tool_name} was interrupted by user stop and could not"
                     " confirm whether its external side effect happened"
                     f" ({exc.__class__.__name__})"
                 )
             )
         # A user stop is not the tool's own failure; default to interrupted.
         return ToolExecutionResult.interrupted(
-            f"Tool {manifest.name} was interrupted by the user before it could"
+            f"Tool {tool_name} was interrupted by the user before it could"
             " report a result.",
             tool_status="interrupted",
         )

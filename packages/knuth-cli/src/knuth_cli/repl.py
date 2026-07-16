@@ -5,7 +5,6 @@ from __future__ import annotations
 import signal
 import sys
 
-import anyio
 from collections.abc import Iterable
 
 import anyio
@@ -14,12 +13,12 @@ from knuth.core.commands import (
     parse_slash_invocation,
     render_skill_command_prompt,
 )
-from knuth.core.messages import UserImageInput
-from knuth_runtime import AgentRuntime, LedgerError, RunResult, RuntimeObservationError
 from rich.console import Console
 from rich.text import Text
 
+from knuth.core.messages import UserImageInput
 from knuth.core.types import RunStatus
+from knuth_runtime import AgentRuntime, LedgerError, RunResult, RuntimeObservationError
 from knuth_cli.completion import CompletionManager, KnuthCompleter
 from knuth_cli.input import PromptInput, PromptToolkitInput, StreamInput
 from knuth_cli.input_history import PromptHistory
@@ -88,7 +87,6 @@ def _stdio_is_interactive(console: Console) -> bool:
 async def _reenter_actionable(
     runtime: AgentRuntime,
     console: Console,
-    allowed_tools: set[str] | None,
     prompt_input: PromptInput | None,
     *,
     resolve_approvals: bool = True,
@@ -127,14 +125,13 @@ async def _reenter_actionable(
         )
         if not resolve_approvals:
             return run.id
-        if allowed_tools is None or prompt_input is None:
+        if prompt_input is None:
             return run.id
         await _resolve_approvals(
             runtime,
             console,
             RunResult(answer="", run_id=run.id, status=RunStatus.WAITING_APPROVAL),
             run.id,
-            allowed_tools,
             prompt_input,
         )
         return run.id
@@ -174,7 +171,6 @@ async def run_interactive(runtime: AgentRuntime, console: Console) -> int:
                 runtime,
                 console,
                 None,
-                None,
                 resolve_approvals=False,
             )
             session_status = (
@@ -202,7 +198,6 @@ async def run_interactive(runtime: AgentRuntime, console: Console) -> int:
             return 1
 
     console.print(Text(_BANNER, style="bold"))
-    allowed_tools: set[str] = set()
     history = _make_prompt_history()
     completion_manager = CompletionManager()
     try:
@@ -219,7 +214,7 @@ async def run_interactive(runtime: AgentRuntime, console: Console) -> int:
     async with anyio.create_task_group() as tg:
         _schedule_completion_refresh(tg, completion_manager, runtime)
         session_run_id: str | None = await _reenter_actionable(
-            runtime, console, allowed_tools, prompt_input
+            runtime, console, prompt_input
         )
         while True:
             input_result = await prompt_input.read_prompt(_PROMPT)
@@ -260,7 +255,6 @@ async def run_interactive(runtime: AgentRuntime, console: Console) -> int:
                         console,
                         prompt,
                         session_run_id,
-                        allowed_tools,
                         prompt_input,
                         invocation=invocation,
                     )
@@ -270,7 +264,7 @@ async def run_interactive(runtime: AgentRuntime, console: Console) -> int:
                 history.append_prompt(prompt)
             try:
                 session_run_id, result = await _run_turn(
-                    runtime, console, prompt, session_run_id, allowed_tools, prompt_input
+                    runtime, console, prompt, session_run_id, prompt_input
                 )
                 _schedule_completion_refresh(tg, completion_manager, runtime)
                 if result is not None and result.status == RunStatus.INTERRUPTED:
@@ -331,7 +325,7 @@ async def run_single(
     prompt_input = _make_prompt_input(runtime, console)
     try:
         run_id, result = await _run_turn(
-            runtime, console, prompt, None, set(), prompt_input, images=images
+            runtime, console, prompt, None, prompt_input, images=images
         )
     except Exception as exc:
         console.print(
@@ -376,7 +370,7 @@ async def run_resume(runtime: AgentRuntime, console: Console, run_id: str) -> in
     """Resume a paused or waiting run with live rendering and approvals."""
     prompt_input = _make_prompt_input(runtime, console)
     try:
-        result = await _resume_existing_run(runtime, console, run_id, set(), prompt_input)
+        result = await _resume_existing_run(runtime, console, run_id, prompt_input)
     except _TurnForced as forced:
         console.print(Text("⊘ interrupted (forced)", style="yellow"))
         if forced.run_id:
@@ -408,7 +402,6 @@ async def _resume_existing_run(
     runtime: AgentRuntime,
     console: Console,
     run_id: str,
-    allowed_tools: set[str],
     prompt_input: PromptInput,
 ) -> RunResult | None:
     """Resume a durable control point using the foreground interrupt driver."""
@@ -452,7 +445,6 @@ async def _resume_existing_run(
             console,
             RunResult(answer="", run_id=run_id, status=RunStatus.WAITING_APPROVAL),
             run_id,
-            allowed_tools,
             prompt_input,
         )
 
@@ -465,7 +457,7 @@ async def _resume_existing_run(
     finally:
         renderer.finish()
     return await _resolve_approvals(
-        runtime, console, result, run_id, allowed_tools, prompt_input
+        runtime, console, result, run_id, prompt_input
     )
 
 
@@ -534,7 +526,6 @@ async def _run_turn(
     console: Console,
     prompt: str,
     session_run_id: str | None,
-    allowed_tools: set[str],
     prompt_input: PromptInput,
     images: Iterable[UserImageInput] = (),
 ) -> tuple[str | None, RunResult | None]:
@@ -580,7 +571,7 @@ async def _run_turn(
     run_id = result.run_id
     try:
         result = await _resolve_approvals(
-            runtime, console, result, run_id, allowed_tools, prompt_input
+            runtime, console, result, run_id, prompt_input
         )
     except _TurnForced as forced:
         console.print(Text("⊘ interrupted (forced)", style="yellow"))
@@ -593,7 +584,6 @@ async def _resolve_approvals(
     console: Console,
     result: RunResult,
     run_id: str | None,
-    allowed_tools: set[str],
     prompt_input: PromptInput,
 ) -> RunResult:
     while result.status == RunStatus.WAITING_APPROVAL and run_id is not None:
@@ -607,26 +597,16 @@ async def _resolve_approvals(
         }
         for approval in pending:
             tool = str(approval.approval_preview.get("tool") or "")
-            if tool and tool in allowed_tools:
-                await runtime.approve(approval.id)
-                console.print(
-                    Text(f"  ✔ auto-approved {tool} (session)", style="dim")
-                )
-                continue
             label = tool or approval.title
-            answer = await prompt_input.read_approval(f"  approve {label}? [y/N/a] ")
+            answer = await prompt_input.read_approval(f"  approve {label}? [y/N] ")
             if answer.kind in {"cancelled", "eof"}:
                 _print_approval_handoff(console, run_id, pending)
                 return result
             choice = answer.text.strip().lower()
-            if choice in {"a", "always"}:
-                if tool:
-                    allowed_tools.add(tool)
-                await runtime.approve(approval.id)
-            elif choice in {"y", "yes"}:
-                await runtime.approve(approval.id)
+            if choice in {"y", "yes"}:
+                await runtime.approve(approval.id, actor="cli:user")
             else:
-                await runtime.deny(approval.id)
+                await runtime.deny(approval.id, actor="cli:user")
                 console.print(Text(f"  ✘ denied {label}", style="dim"))
         renderer = EventRenderer(console)
         renderer.remember_tool_names(tool_names)
@@ -658,7 +638,6 @@ async def _handle_slash(
     console: Console,
     command: str,
     session_run_id: str | None,
-    allowed_tools: set[str],
     prompt_input: PromptInput,
     *,
     invocation: CommandInvocation | None = None,
@@ -674,7 +653,6 @@ async def _handle_slash(
             skill_name,
             invocation.raw_args,
             session_run_id,
-            allowed_tools,
             prompt_input,
         )
 
@@ -709,7 +687,7 @@ async def _handle_slash(
             return session_run_id
         try:
             result = await _resume_existing_run(
-                runtime, console, target_run_id, allowed_tools, prompt_input
+                runtime, console, target_run_id, prompt_input
             )
         except _TurnForced as forced:
             console.print(Text("⊘ interrupted (forced)", style="yellow"))
@@ -763,7 +741,6 @@ async def _handle_slash(
             skill_name,
             skill_args,
             session_run_id,
-            allowed_tools,
             prompt_input,
         )
     elif name == "/usage":
@@ -899,13 +876,12 @@ async def _run_skill_turn(
     skill_name: str,
     raw_args: str,
     session_run_id: str | None,
-    allowed_tools: set[str],
     prompt_input: PromptInput,
 ) -> str | None:
     prompt = render_skill_command_prompt(skill_name, raw_args)
     try:
         run_id, result = await _run_turn(
-            runtime, console, prompt, session_run_id, allowed_tools, prompt_input
+            runtime, console, prompt, session_run_id, prompt_input
         )
     except Exception as exc:
         console.print(

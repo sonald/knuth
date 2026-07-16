@@ -14,6 +14,7 @@ from knuth.core.invocations import (
 from knuth.core.tools import ToolExecutionOutcome, ToolResult
 from knuth_runtime.policy import PolicyEngine
 from knuth_toold import (
+    AllowAllPolicy,
     ToolBroker,
     ToolManifest,
     ToolRuntimeContext,
@@ -185,7 +186,7 @@ class DefaultToolRegistryTests(unittest.TestCase):
     def test_external_result_waiting_is_provider_capability_not_manifest_fact(self) -> None:
         registry = ToolRegistry()
         registry.add_provider(_DeferredToolSetProvider(_SleepyTool(name="client_side")))
-        broker = ToolBroker(registry)
+        broker = ToolBroker(registry, AllowAllPolicy())
 
         invocation, binding = anyio.run(
             _bound, broker, _invocation("client_side", {})

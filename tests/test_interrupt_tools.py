@@ -222,7 +222,15 @@ def _broker(*tools) -> ToolBroker:
 async def _execute(broker, invocation, *, signal=None):
     catalog = await broker.catalog_snapshot(invocation.run_id)
     binding = catalog.get(invocation.tool_name)
-    invocation = invocation.model_copy(update={"binding_digest": binding.digest})
+    invocation = invocation.model_copy(
+        update={
+            "binding_digest": binding.digest,
+            # These broker-only tests bypass proposal/reducer, so emulate the
+            # trusted frozen classification that a real runtime invocation has.
+            "effect": binding.manifest.effect,
+            "risk": binding.manifest.risk,
+        }
+    )
     return await broker.execute(invocation, binding, signal=signal)
 
 
@@ -364,7 +372,7 @@ class LoopToolInterruptTests(unittest.TestCase):
     def _build(self, tool):
         registry = ToolRegistry()
         registry.add_provider(_Provider(tool))
-        broker = ToolBroker(registry, PolicyEngine())
+        broker = ToolBroker(registry, AllowAllPolicy())
         return build_memory_runtime(
             inference_client=_ToolThenNothingClient(tool.manifest.name),
             inference_config=InferenceConfig(),
@@ -525,7 +533,7 @@ class LoopToolInterruptTests(unittest.TestCase):
             tool = _LongRunningTool(effect=ToolEffect.READ)
             registry = ToolRegistry()
             registry.add_provider(_Provider(tool))
-            broker = ToolBroker(registry, PolicyEngine())
+            broker = ToolBroker(registry, AllowAllPolicy())
             runtime = build_memory_runtime(
                 inference_client=_TwoToolClient("long"),
                 inference_config=InferenceConfig(),

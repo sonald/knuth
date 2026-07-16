@@ -190,11 +190,11 @@ class _FakeRuntime:
         self.calls.append(("status", (run_id,), {}))
         return RunStatus.SUCCEEDED
 
-    async def approve(self, approval_id: str):
+    async def approve(self, approval_id: str, *, actor=None):
         self.calls.append(("approve", (approval_id,), {}))
         return SimpleNamespace(id=approval_id, run_id=self.run_id)
 
-    async def deny(self, approval_id: str):
+    async def deny(self, approval_id: str, *, actor=None):
         self.calls.append(("deny", (approval_id,), {}))
         return SimpleNamespace(id=approval_id, run_id=self.run_id)
 

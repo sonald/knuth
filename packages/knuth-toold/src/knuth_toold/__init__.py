@@ -15,6 +15,7 @@ from knuth_toold.broker import (
     PolicyDecision,
     PolicyEngine,
     ToolBroker,
+    ToolPolicyError,
     ToolProposal,
 )
 from knuth_toold.builtins import (
@@ -26,7 +27,7 @@ from knuth_toold.builtins import (
     create_default_registry,
 )
 from knuth_toold.providers import ToolProvider
-from knuth_toold.registry import ToolRegistry
+from knuth_toold.registry import ToolRegistry, tool_provider_identity
 from knuth_toold.skills import (
     Skill,
     SkillHotReloadService,
@@ -55,6 +56,7 @@ __all__ = [
     "SkillValidationError",
     "Tool",
     "ToolBroker",
+    "ToolPolicyError",
     "ToolEffect",
     "ToolExecutionOutcome",
     "ToolExecutionResult",
@@ -68,4 +70,5 @@ __all__ = [
     "ToolRuntimeContext",
     "WriteFileTool",
     "create_default_registry",
+    "tool_provider_identity",
 ]

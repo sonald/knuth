@@ -161,14 +161,14 @@ class _WorkbenchRuntime:
     async def pending_approvals(self, run_id: str | None = None):
         return list(self.approvals)
 
-    async def approve(self, approval_id: str):
+    async def approve(self, approval_id: str, *, actor=None):
         self.calls.append(("approve", approval_id, None))
         self.approvals = [
             approval for approval in self.approvals if approval.id != approval_id
         ]
         return SimpleNamespace(id=approval_id, run_id="run-1")
 
-    async def deny(self, approval_id: str):
+    async def deny(self, approval_id: str, *, actor=None):
         self.calls.append(("deny", approval_id, None))
         self.approvals = [
             approval for approval in self.approvals if approval.id != approval_id

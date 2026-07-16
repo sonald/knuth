@@ -3,9 +3,6 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from knuth.core.events import RuntimeEvent
-from knuth.core.types import RunStatus
-
 from knuth_cli.runtime_event_tui.capture import RuntimeEventCapture
 from knuth_cli.runtime_event_tui.models import ApprovalRow, ObservedEventRow, RunSnapshot
 from knuth_cli.runtime_event_tui.views import dedupe_event_rows, latest_system_preamble
@@ -100,14 +97,14 @@ class RuntimeEventTuiController:
         return snapshot
 
     async def approve(self, approval_id: str) -> RunSnapshot:
-        approval = await self.runtime.approve(approval_id)
+        approval = await self.runtime.approve(approval_id, actor="cli:user")
         run_id = getattr(approval, "run_id", None) or self.current_run_id
         if not run_id:
             raise ValueError("run_id is required after approval")
         return await self.load_history(run_id)
 
     async def deny(self, approval_id: str) -> RunSnapshot:
-        approval = await self.runtime.deny(approval_id)
+        approval = await self.runtime.deny(approval_id, actor="cli:user")
         run_id = getattr(approval, "run_id", None) or self.current_run_id
         if not run_id:
             raise ValueError("run_id is required after denial")

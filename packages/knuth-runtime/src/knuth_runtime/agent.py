@@ -31,6 +31,7 @@ from knuth.core.runtime_events import (
 from knuth.core.types import RunStatus
 from knuth_llmd import InferenceConfig
 from knuth_toold import ToolBroker, ToolProvider, ToolRegistry, create_default_registry
+from knuth_toold.broker import PolicyEngine as ToolPolicyEngine
 from knuth_toold.skills import SkillHotReloadService, SkillManager, SkillToolProvider
 
 from knuth_runtime.context import (
@@ -214,14 +215,34 @@ class AgentRuntime:
             listeners=(*self._default_listeners, *listeners),
         )
 
-    async def approve(self, approval_id: str) -> Approval:
-        return await self._resolve_approval(approval_id, "approved")
+    async def resolve_approval(
+        self,
+        approval_id: str,
+        decision: Literal["approved", "denied"],
+        *,
+        actor: str,
+    ) -> Approval:
+        """Resolve once and durably retain the first deciding actor."""
+        if not actor.strip():
+            raise ValueError("approval actor is required")
+        return await self._resolve_approval(approval_id, decision, actor=actor)
 
-    async def deny(self, approval_id: str) -> Approval:
-        return await self._resolve_approval(approval_id, "denied")
+    async def approve(
+        self, approval_id: str, *, actor: str
+    ) -> Approval:
+        return await self.resolve_approval(approval_id, "approved", actor=actor)
+
+    async def deny(
+        self, approval_id: str, *, actor: str
+    ) -> Approval:
+        return await self.resolve_approval(approval_id, "denied", actor=actor)
 
     async def _resolve_approval(
-        self, approval_id: str, resolution: Literal["approved", "denied"]
+        self,
+        approval_id: str,
+        resolution: Literal["approved", "denied"],
+        *,
+        actor: str,
     ) -> Approval:
         ledger = self._services.ledger
         approval = await ledger.get_approval(approval_id)
@@ -237,7 +258,11 @@ class AgentRuntime:
         try:
             await ledger.apply(
                 approval.run_id,
-                ApprovalResolvedDraft(approval_id=approval_id, resolution=resolution),
+                ApprovalResolvedDraft(
+                    approval_id=approval_id,
+                    resolution=resolution,
+                    resolved_by=actor,
+                ),
             )
         except LedgerError:
             # A competing client may have committed after our read.
@@ -367,7 +392,11 @@ class AgentRuntime:
             )
 
         drafts = [
-            ApprovalResolvedDraft(approval_id=approval.id, resolution="denied")
+            ApprovalResolvedDraft(
+                approval_id=approval.id,
+                resolution="denied",
+                resolved_by="runtime:cancel",
+            )
             for approval in state.pending_approvals
         ]
         for invocation in batch.invocations:
@@ -679,6 +708,7 @@ def build_sqlite_runtime(
     debug_sink_dir: Path | str | None = None,
     skill_config: SkillRuntimeConfig | None = None,
     artifact_root: Path | str | None = None,
+    policy_engine: ToolPolicyEngine | None = None,
 ) -> AgentRuntime:
     # Redaction is a v0 security floor (design §8): the ledger is append-only,
     # so secrets must be stripped before apply. Default on; pass a custom
@@ -705,7 +735,9 @@ def build_sqlite_runtime(
         registry.add_provider(provider)
     broker = ToolBroker(
         registry,
-        policy_engine=PolicyEngine(),
+        policy_engine=(
+            policy_engine if policy_engine is not None else PolicyEngine()
+        ),
         artifact_sink_provider=artifact_store,
     )
     message_middleware_runner = MessageMiddlewareRunner(
@@ -761,6 +793,7 @@ def build_memory_runtime(
     include_default_tools: bool = True,
     skill_config: SkillRuntimeConfig | None = None,
     artifact_root: Path | str | None = None,
+    policy_engine: ToolPolicyEngine | None = None,
 ) -> AgentRuntime:
     ledger = ledger or MemoryRunLedger()
     artifact_store = FilesystemArtifactStore(
@@ -781,10 +814,16 @@ def build_memory_runtime(
             registry.add_provider(provider)
         tool_broker = ToolBroker(
             registry,
-            policy_engine=PolicyEngine(),
+            policy_engine=(
+                policy_engine if policy_engine is not None else PolicyEngine()
+            ),
             artifact_sink_provider=artifact_store,
         )
     else:
+        if policy_engine is not None:
+            raise ValueError(
+                "policy_engine cannot be supplied together with tool_broker"
+            )
         if tool_broker.artifact_sink_provider is None:
             tool_broker.artifact_sink_provider = artifact_store
         tool_broker.registry.add_provider(SkillToolProvider(skill_manager))

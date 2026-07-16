@@ -37,7 +37,8 @@ CLI、Web 或 Electron。
 - `start` 新建 run；
 - `continue_run` 追加用户输入；
 - `resume` 从已有等待点继续；
-- `approve` / `deny` 只解决审批；
+- `resolve_approval(approval_id, decision, actor)` 解决审批并记录首个决定主体；
+- `approve` / `deny` 是兼容便捷入口；
 - active invocation 由其所有者通过 `RunSession.interrupt` 停止；
 - active invocation 通过 `RunSession.request_pause` 在下一安全点进入可恢复暂停；
 - `cancel` 当前只终止 `WAITING_APPROVAL`，并原子关闭审批与工具批次。
@@ -59,6 +60,8 @@ observation 与 `run.paused` 也在同一事务；显式 crash recovery 同样�
 
 审批与 external client-tool result 使用 first-writer-wins：相同决定或相同 canonical payload
 重试直接返回已有投影，不重复追加事件；不同决定或 payload 返回 conflict。
+Web、CLI 与 runtime 取消分别写入 `web:user`、`cli:user`、`runtime:cancel`，同一决定的后续
+重试不会覆盖首个 `resolved_by`。
 
 `RunLedger` 是持久状态的唯一写入口。工具批次、中断收口等多事件语义必须使用单事务
 写入，避免恢复时看到半套事实。
@@ -90,7 +93,21 @@ digest 随 `tool.batch_planned` 持久化并进入 invocation 投影；proposal�
 `ToolCatalogSnapshot/ToolBinding`，`ToolBroker` 负责 binding 校验、提案与执行。provider 可提供
 稳定 `binding_revision`；未提供者使用进程内 volatile revision，因此进程内可以执行，跨进程
 恢复会 fail closed。内置、CLI、skill 与 AG-UI provider 提供稳定 revision，其中 skill digest
-包含实际正文。风险策略和审批位于 runtime/policy 边界，不由工具实现路径围栏。
+包含实际正文。
+
+工具描述、执行 binding 与权限事实互相分离。provider manifest 的 `effect/risk` 不是默认授权
+输入；宿主 `PolicyEngine` 以精确 `provider_identity + tool_name` 规则输出可信 decision、
+`effect/risk`、reason 与 policy digest。unknown/untrusted binding 默认 ASK，并以
+`DANGEROUS/HIGH` 保守冻结。`tool.proposed` 同时持久化 decision source、reason、policy digest
+与 binding digest。执行前重查 binding 和 hard deny；新 hard deny 以
+`tool.invocation_completed(outcome=denied, tool_status=policy_changed)` 收口，policy 不可读取则
+暂停，不产生副作用。
+
+Auto Mode 是构造 `PolicyEngine` 时由用户级或 managed host 配置开启的权限模式，只对明确
+`auto_eligible` 的 trusted rule 调用 classifier；超时、异常和不确定均回退人工。hard deny、
+explicit ask 与 unknown binding 不能被 Auto Mode 绕过。IM/CLI 不再通过“Approve all/always”
+逐个伪造人工批准。动态 hard-deny adapter 同时返回当前规则 digest，classifier 接收组合后的
+policy digest；proposal 与 execution-time denial 因而都能审计实际策略版本。详见 ADR-015。
 
 工具 observation 是必填的模型可见文本。大原始输出由工具写入独立
 `FilesystemArtifactStore`，observation 只保留摘要和可查询路径；artifact 不从 ledger
@@ -107,6 +124,9 @@ AG-UI 的 `threadId` 等于 `run_id`。`knuth-agui` 的 SSE 只是订阅；断�
 work，`/pause` 保留可恢复暂停语义。请求级 client tools 按 run 完整 replace；active attach
 不修改 catalog，不同 run 互不共享。open batch 可继续解析模型轮次的 retained binding，run
 terminal 后释放。详见 ADR-013。
+AG-UI subscriber 在 live invocation 结束时只关闭 producer，让 SSE 先排空已经缓冲的 durable
+approval/control 事件，再由连接所有者关闭 receive 端，避免普通等待边界被误报为
+`ClosedResourceError`。
 
 ## 明确未实现
 

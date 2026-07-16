@@ -609,7 +609,6 @@ export function KnuthIMApp() {
   const [desktopDetected, setDesktopDetected] = useState(false);
   const [desktopLoading, setDesktopLoading] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [autoApprove, setAutoApprove] = useState(false);
   const [desktopSettings, setDesktopSettings] =
     useState<KnuthDesktopSettings | null>(null);
   const [settingsDraft, setSettingsDraft] =
@@ -622,7 +621,6 @@ export function KnuthIMApp() {
   const thinkingIdRef = useRef<string | null>(null);
   const submittedClientToolsRef = useRef<Set<string>>(new Set());
   const processingClientToolsRef = useRef(false);
-  const processingApprovalRef = useRef(false);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const atBottomRef = useRef(true);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1559,7 +1557,6 @@ export function KnuthIMApp() {
     setActiveThreadId(threadId);
     setApprovals([]);
     setClientToolQueue([]);
-    setAutoApprove(false);
     thinkingIdRef.current = null;
     setError(undefined);
     atBottomRef.current = true;
@@ -1602,7 +1599,6 @@ export function KnuthIMApp() {
     setTimelineItems([]);
     setApprovals([]);
     setClientToolQueue([]);
-    setAutoApprove(false);
     thinkingIdRef.current = null;
     setError(undefined);
   };
@@ -1661,25 +1657,6 @@ export function KnuthIMApp() {
     },
     [activeThreadId, agentConnection, runStream],
   );
-
-  // "Approve all" → auto-resolve pending approvals for the rest of the session.
-  useEffect(() => {
-    if (!autoApprove || running || processingApprovalRef.current) {
-      return;
-    }
-    const next = approvals[0];
-    if (!next) {
-      return;
-    }
-    processingApprovalRef.current = true;
-    void (async () => {
-      try {
-        await decide(next, "approved");
-      } finally {
-        processingApprovalRef.current = false;
-      }
-    })();
-  }, [autoApprove, running, approvals, decide]);
 
   return (
     <div className="app">
@@ -1991,18 +1968,6 @@ export function KnuthIMApp() {
             <div className="chatStatus">
               {running ? <Loader2 size={13} className="spin" /> : null}
               <span>{statusLabel}</span>
-              {autoApprove ? (
-                <button
-                  type="button"
-                  className="autoPill"
-                  title="Stop auto-approving tools"
-                  onClick={() => setAutoApprove(false)}
-                >
-                  <ShieldAlert size={12} />
-                  Auto-approving
-                  <X size={12} />
-                </button>
-              ) : null}
             </div>
           </div>
           <div className="chatActions">
@@ -2057,9 +2022,7 @@ export function KnuthIMApp() {
                       : undefined
                   }
                   running={running}
-                  autoApprove={autoApprove}
                   onDecide={decide}
-                  onAllowAll={() => setAutoApprove(true)}
                 />
               ))}
               {error ? (
@@ -2220,16 +2183,12 @@ function TranscriptItem({
   item,
   approval,
   running,
-  autoApprove,
   onDecide,
-  onAllowAll,
 }: {
   item: TimelineItem;
   approval: ApprovalView | undefined;
   running: boolean;
-  autoApprove: boolean;
   onDecide: (approval: ApprovalView, decision: "approved" | "denied") => void;
-  onAllowAll: () => void;
 }) {
   switch (item.kind) {
     case "user":
@@ -2312,9 +2271,7 @@ function TranscriptItem({
             item={item}
             approval={approval}
             running={running}
-            autoApprove={autoApprove}
             onDecide={onDecide}
-            onAllowAll={onAllowAll}
           />
         </div>
       );
@@ -2576,18 +2533,14 @@ function ApprovalCard({
   item,
   approval,
   running,
-  autoApprove,
   onDecide,
-  onAllowAll,
 }: {
   item: TimelineItem;
   approval: ApprovalView | undefined;
   running: boolean;
-  autoApprove: boolean;
   onDecide: (approval: ApprovalView, decision: "approved" | "denied") => void;
-  onAllowAll: () => void;
 }) {
-  const pending = Boolean(approval) && item.status === "waiting" && !autoApprove;
+  const pending = Boolean(approval) && item.status === "waiting";
   return (
     <div className="approval">
       <div className="approvalHead">
@@ -2615,16 +2568,6 @@ function ApprovalCard({
           >
             <Check size={16} />
             Approve
-          </button>
-          <button
-            type="button"
-            className="btnAll"
-            disabled={running}
-            title="Approve this and auto-approve the rest of this conversation"
-            onClick={onAllowAll}
-          >
-            <Check size={16} />
-            Approve all
           </button>
           <button
             type="button"

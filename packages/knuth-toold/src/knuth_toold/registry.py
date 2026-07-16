@@ -10,6 +10,14 @@ from knuth_toold.base import ToolManifest
 from knuth_toold.providers import ToolProvider
 
 
+def tool_provider_identity(provider: ToolProvider) -> str:
+    """Canonical identity used by binding digests and trusted host rules."""
+    return (
+        f"{provider.__class__.__module__}."
+        f"{provider.__class__.__qualname__}:{provider.name}"
+    )
+
+
 @dataclass(frozen=True)
 class ToolBinding:
     """One model-visible spec bound to one exact provider revision."""
@@ -91,10 +99,7 @@ class ToolRegistry:
                     frozen_manifest,
                     provider_name,
                 )
-                identity = (
-                    f"{provider.__class__.__module__}."
-                    f"{provider.__class__.__qualname__}:{provider_name}"
-                )
+                identity = tool_provider_identity(provider)
                 revision_fn = getattr(provider, "binding_revision", None)
                 revision = (
                     revision_fn(run_id, frozen_manifest.name)

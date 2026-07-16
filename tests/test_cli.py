@@ -1084,10 +1084,10 @@ class CliTests(unittest.TestCase):
                     }
                 ]
 
-            async def approve(self, approval_id: str):
+            async def approve(self, approval_id: str, *, actor=None):
                 return FakeApproval(approval_id, RunStatus.SUCCEEDED)
 
-            async def deny(self, approval_id: str):
+            async def deny(self, approval_id: str, *, actor=None):
                 return FakeApproval(approval_id, RunStatus.CANCELLED)
 
             def resume(self, run_id: str, *, listeners=()):

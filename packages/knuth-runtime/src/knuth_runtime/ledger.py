@@ -770,6 +770,11 @@ def _reduce_tool_proposed(ctx: _ReduceContext, draft: ToolProposedDraft) -> _Mut
         invocation.status == ToolInvocationStatus.PROPOSED,
         f"tool.proposed requires status proposed, got {invocation.status}",
     )
+    if draft.binding_digest is not None:
+        _require(
+            draft.binding_digest == invocation.binding_digest,
+            "tool.proposed binding_digest does not match the frozen invocation",
+        )
     status_by_decision = {
         ToolCallDecision.ALLOWED: ToolInvocationStatus.APPROVED,
         ToolCallDecision.REQUIRES_APPROVAL: ToolInvocationStatus.AWAITING_APPROVAL,
@@ -783,7 +788,7 @@ def _reduce_tool_proposed(ctx: _ReduceContext, draft: ToolProposedDraft) -> _Mut
     }
     if draft.decision == ToolCallDecision.DENIED:
         updates["denied_observation"] = (
-            draft.error.message if draft.error else "denied by policy"
+            draft.error.message if draft.error else draft.decision_reason
         )
     ctx.mutations.invocations.append(invocation.model_copy(update=updates))
     return ctx.mutations
@@ -934,10 +939,27 @@ def _reduce_tool_invocation_completed(
 ) -> _Mutations:
     invocation = ctx.invocation(draft.tool_call_id)
     if draft.outcome == "denied":
+        policy_changed = (
+            invocation.status == ToolInvocationStatus.APPROVED
+            and draft.tool_status == "policy_changed"
+        )
+        if policy_changed:
+            _require(
+                bool(
+                    draft.policy_decision_source
+                    and draft.policy_reason
+                    and draft.policy_digest
+                ),
+                "policy_changed denial requires current policy audit facts",
+            )
         _require(
-            invocation.status == ToolInvocationStatus.DENIED
+            (
+                invocation.status == ToolInvocationStatus.DENIED
+                or policy_changed
+            )
             and not invocation.observation_recorded,
-            "denied observation backfill requires a denied invocation without observation",
+            "denied completion requires an unobserved denied invocation or an"
+            " approved invocation blocked by a changed policy",
         )
         new_status = ToolInvocationStatus.DENIED
     elif draft.outcome == "interrupted":

@@ -1269,7 +1269,6 @@ pre.io {
 }
 
 .btnApprove,
-.btnAll,
 .btnDeny {
   display: inline-flex;
   align-items: center;
@@ -1283,12 +1282,10 @@ pre.io {
   transition: filter 0.12s ease, transform 0.1s ease, background 0.12s ease;
 }
 .btnApprove:active,
-.btnAll:active,
 .btnDeny:active {
   transform: translateY(1px);
 }
 .btnApprove:disabled,
-.btnAll:disabled,
 .btnDeny:disabled {
   opacity: 0.5;
   cursor: default;
@@ -1303,15 +1300,6 @@ pre.io {
   filter: brightness(1.06);
 }
 
-.btnAll {
-  border: 1px solid color-mix(in srgb, var(--green) 45%, var(--line));
-  background: transparent;
-  color: var(--green);
-}
-.btnAll:hover {
-  background: color-mix(in srgb, var(--green) 9%, transparent);
-}
-
 .btnDeny {
   border: 1px solid color-mix(in srgb, var(--red) 45%, var(--line));
   background: transparent;
@@ -1320,22 +1308,6 @@ pre.io {
 }
 .btnDeny:hover {
   background: color-mix(in srgb, var(--red) 9%, transparent);
-}
-
-.autoPill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--line));
-  border-radius: 999px;
-  padding: 2px 9px;
-  background: color-mix(in srgb, var(--amber) 12%, transparent);
-  color: var(--amber);
-  font-size: 11px;
-  font-weight: 600;
-}
-.autoPill:hover {
-  filter: brightness(1.04);
 }
 
 .resolvedNote {
