@@ -47,7 +47,6 @@ class RLMToolProvider:
                     "properties": {},
                     "additionalProperties": False,
                 },
-                cacheable=False,
                 risk=ToolRisk.LOW,
                 effect=ToolEffect.LOCAL_WRITE,
                 max_arguments_bytes=2,
@@ -106,7 +105,6 @@ class RLMToolProvider:
                         }
                     ],
                 },
-                cacheable=False,
                 risk=ToolRisk.LOW,
                 effect=ToolEffect.READ,
                 max_arguments_bytes=2048,

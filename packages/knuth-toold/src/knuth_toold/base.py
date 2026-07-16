@@ -27,7 +27,6 @@ class ToolManifest(KnuthModel):
     name: str
     description: str
     parameters: dict[str, Any]
-    parallelable: bool = False
     cacheable: bool = False
     risk: ToolRisk = ToolRisk.LOW
     effect: ToolEffect = ToolEffect.READ

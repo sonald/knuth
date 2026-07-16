@@ -80,8 +80,6 @@ class GlobTool:
                 "required": ["pattern"],
                 "additionalProperties": False,
             },
-            parallelable=True,
-            cacheable=True,
             risk=ToolRisk.LOW,
             effect=ToolEffect.READ,
         )
@@ -156,8 +154,6 @@ class GrepTool:
                 "required": ["pattern"],
                 "additionalProperties": False,
             },
-            parallelable=True,
-            cacheable=True,
             risk=ToolRisk.LOW,
             effect=ToolEffect.READ,
         )

@@ -190,8 +190,6 @@ class SkillToolProvider:
                     "required": ["skill_name"],
                     "additionalProperties": False,
                 },
-                parallelable=False,
-                cacheable=False,
                 risk=ToolRisk.LOW,
                 effect=ToolEffect.READ,
             )

@@ -53,8 +53,6 @@ class ReadFileTool:
                 "required": ["path"],
                 "additionalProperties": False,
             },
-            parallelable=True,
-            cacheable=True,
             risk=ToolRisk.LOW,
             effect=ToolEffect.READ,
         )
