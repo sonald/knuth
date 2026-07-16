@@ -696,7 +696,9 @@ export function KnuthIMApp() {
     activeThread?.status === "waiting_approval" ||
     activeThread?.status === "waiting_tool_result" ||
     activeThread?.status === "paused";
-  const busy = running || hostToolRunId === activeThreadId;
+  const busy =
+    running ||
+    (hostToolRunId !== undefined && hostToolRunId === activeThreadId);
 
   // In the desktop app this opens a dedicated event-viewer window (main
   // process). In the browser it falls back to the /debug route.
