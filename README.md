@@ -208,6 +208,9 @@ CLI / IM 默认会注册这些工具：
 | `edit_file` | 精确字符串替换。需要审批。 |
 | `glob` | 按 glob 找文件。 |
 | `grep` | 用 ripgrep 搜索内容。 |
+| `rlm_capture` | 把当前 run 最近一条真实用户消息保存为有界 RLM artifact。 |
+| `rlm_query` | 对当前 run 的 RLM artifact 做有界 slice 或 literal search。 |
+| `skill` | 加载当前轮可用的动态或内置 skill；默认包含 `rlm`。 |
 | `shell` | 运行 shell 命令。需要审批。 |
 | `python` | 运行 Python 片段。需要审批。 |
 

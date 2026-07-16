@@ -14,6 +14,10 @@ run/tool call 派生唯一 child Run。非叶子 child 只暴露 `read_file`、`
 权限。child terminal 后宿主提交普通 external result，调用方仍显式 resume parent。重复请求
 复用同一个 child；进程重启后遗留的 `RUNNING` child 必须先显式 recovery，不能自动接管。
 
+runtime 默认还提供内置 `rlm` skill、`rlm_capture` 和 `rlm_query`。长用户消息先成为当前
+run 的受限 artifact，parent 只把 query 得到的小片段交给前台 child；child 不直接读取 parent
+artifact，也不会因此获得跨 run 存储权限。
+
 ## 运行
 
 在环境或根目录 `.env` 设置模型配置后：

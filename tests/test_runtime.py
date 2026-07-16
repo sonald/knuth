@@ -3151,7 +3151,7 @@ class SystemPreambleTests(unittest.TestCase):
 
         self.assertEqual(
             [tool["function"]["name"] for tool in tools],
-            ["skill"],
+            ["rlm_capture", "rlm_query", "skill"],
         )
         self.assertIn("## Skill", client.captured_messages[0][0].content or "")
         reminders = [
@@ -3162,7 +3162,7 @@ class SystemPreambleTests(unittest.TestCase):
         ]
         self.assertEqual(len(reminders), 1)
         self.assertIn(
-            "- none: No skills available",
+            "- rlm: Use for selectively analyzing a very long user-provided text",
             reminders[0].content or "",
         )
 
@@ -3240,7 +3240,10 @@ class SystemPreambleTests(unittest.TestCase):
 
             infos = anyio.run(runtime.skills)
 
-        self.assertEqual([info.metadata.name for info in infos], ["example-skill"])
+        self.assertEqual(
+            [info.metadata.name for info in infos],
+            ["example-skill", "rlm"],
+        )
         self.assertEqual(infos[0].metadata.description, "Use when an example skill is needed.")
 
     def test_base_identity_delivered_as_leading_system_message(self) -> None:

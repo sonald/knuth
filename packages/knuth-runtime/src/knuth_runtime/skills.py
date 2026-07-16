@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 
 from pydantic import Field
 
+from knuth.core.skills import SkillSource
 from knuth.core.messages import InferenceMessage, InferenceRole, SystemSection
 from knuth.core.messages import SystemSectionSource
 from knuth.core.runtime_events import InsertPosition
@@ -27,6 +29,13 @@ class SkillRuntimeConfig(KnuthModel):
     roots: list[SkillRoot] = Field(default_factory=list)
     hot_reload: bool = True
     hot_reload_debounce_ms: int = 1000
+
+
+def builtin_skill_root() -> SkillRoot:
+    return SkillRoot(
+        source=SkillSource.BUILTIN,
+        path=str(Path(__file__).with_name("builtin_skills")),
+    )
 
 
 class SkillSystemSectionProvider(SystemSectionProvider):
@@ -99,4 +108,5 @@ __all__ = [
     "SkillReminderMiddleware",
     "SkillRuntimeConfig",
     "SkillSystemSectionProvider",
+    "builtin_skill_root",
 ]

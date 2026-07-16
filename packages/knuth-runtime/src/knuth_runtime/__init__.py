@@ -48,6 +48,7 @@ from knuth_runtime.redaction import (
     RegexSecretRedactor,
     SecretPattern,
 )
+from knuth_runtime.rlm import RLMToolProvider
 from knuth_runtime.skills import (
     SkillReminderMiddleware,
     SkillRuntimeConfig,
@@ -102,6 +103,7 @@ __all__ = [
     "ProjectionCheckpointWriter",
     "RefoldStats",
     "RegexSecretRedactor",
+    "RLMToolProvider",
     "ReplacePatch",
     "RunLedger",
     "RunLedgerState",

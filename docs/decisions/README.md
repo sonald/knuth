@@ -22,5 +22,6 @@ ADR 只用于追溯原因，不是现行规范。
 | ADR-016 | Accepted | Durable 事件游标、非阻塞订阅与 live reattach | 当前有效 |
 | ADR-017 | Accepted | 前台 delegate 与 child Run | 递归、配额与能力冻结以 ADR-018 为准 |
 | ADR-018 | Accepted | 有界递归 delegate、child tree 与能力冻结 | 当前有效 |
+| ADR-019 | Accepted | RLM 长上下文 artifact、查询与前台递归 | 当前有效 |
 
 ADR-001 未在仓库历史中出现，不补占位文件。

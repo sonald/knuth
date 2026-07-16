@@ -273,6 +273,7 @@ def _default_rules() -> tuple[ToolPolicyRule, ...]:
     cli = "knuth_cli.tools.CliToolProvider:knuth-cli"
     agui_client = "knuth_agui.client_tools.AGUIClientToolProvider:agui-client"
     delegate = "knuth_im.delegate.ForegroundDelegateToolProvider:knuth-delegate"
+    rlm = "knuth_runtime.rlm.RLMToolProvider:rlm"
     return (
         ToolPolicyRule(
             builtin,
@@ -355,6 +356,22 @@ def _default_rules() -> tuple[ToolPolicyRule, ...]:
             ToolEffect.READ,
             ToolRisk.LOW,
             "the host supervisor runs delegate as a bounded read-only child run",
+        ),
+        ToolPolicyRule(
+            rlm,
+            "rlm_capture",
+            ToolCallDecision.ALLOWED,
+            ToolEffect.LOCAL_WRITE,
+            ToolRisk.LOW,
+            "rlm_capture only writes a redacted run-scoped internal artifact",
+        ),
+        ToolPolicyRule(
+            rlm,
+            "rlm_query",
+            ToolCallDecision.ALLOWED,
+            ToolEffect.READ,
+            ToolRisk.LOW,
+            "rlm_query only reads bounded text from a current-run RLM artifact",
         ),
     )
 

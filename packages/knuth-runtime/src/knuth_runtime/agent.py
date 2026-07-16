@@ -70,12 +70,14 @@ from knuth_runtime.skills import (
     SkillReminderMiddleware,
     SkillRuntimeConfig,
     SkillSystemSectionProvider,
+    builtin_skill_root,
 )
 from knuth_runtime.debug import DebugEventSink
 from knuth_runtime.loop import crashed_invocation_settlement_drafts
 from knuth_runtime.observation import RuntimeEventListener
 from knuth_runtime.policy import PolicyEngine
 from knuth_runtime.redaction import RegexSecretRedactor
+from knuth_runtime.rlm import RLMToolProvider
 from knuth_runtime.result import RunResult
 from knuth_runtime.services import RuntimeServices
 from knuth_runtime.session import RunSession
@@ -710,7 +712,7 @@ def _default_message_middlewares() -> list[MessageMiddleware]:
 
 def _skill_manager(skill_config: SkillRuntimeConfig | None) -> SkillManager:
     config = skill_config or SkillRuntimeConfig()
-    manager = SkillManager(config.roots)
+    manager = SkillManager([*config.roots, builtin_skill_root()])
     manager.refresh_if_dirty()
     return manager
 
@@ -787,6 +789,7 @@ def build_sqlite_runtime(
         include_default_tools=include_default_tools,
         enable_plugins=enable_plugins,
     )
+    registry.add_provider(RLMToolProvider(ledger, artifact_store))
     skill_manager = _skill_manager(skill_config)
     skill_hot_reload_service = _skill_hot_reload_service(skill_config, skill_manager)
     registry.add_provider(SkillToolProvider(skill_manager))
@@ -870,6 +873,7 @@ def build_memory_runtime(
             include_default_tools=include_default_tools,
             enable_plugins=False,
         )
+        registry.add_provider(RLMToolProvider(ledger, artifact_store))
         registry.add_provider(SkillToolProvider(skill_manager))
         for provider in tool_providers:
             registry.add_provider(provider)
@@ -892,6 +896,7 @@ def build_memory_runtime(
             )
         if tool_broker.artifact_sink_provider is None:
             tool_broker.artifact_sink_provider = artifact_store
+        tool_broker.registry.add_provider(RLMToolProvider(ledger, artifact_store))
         tool_broker.registry.add_provider(SkillToolProvider(skill_manager))
     message_middleware_runner = MessageMiddlewareRunner(
         ledger,

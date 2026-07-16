@@ -95,7 +95,7 @@ class KnuthIMRuntimeFactoryTests(unittest.TestCase):
                 for skill in reminder._manager.list_skills()
             ]
 
-        self.assertEqual(names, ["im-skill"])
+        self.assertEqual(names, ["im-skill", "rlm"])
 
 
 if __name__ == "__main__":

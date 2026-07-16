@@ -1085,7 +1085,7 @@ ledger 实现、middleware patch、projection writer、interrupt controller 等�
 
 - subagent 深度/数量、per-child `max_turns`、definition/policy cap digest 与 child tree
   （已实现）；
-- RLM skill/tool；
+- RLM built-in skill、run-scoped capture/query 与 bounded delegate（已实现）；
 - 一个 pure tool cache；
 
 只有真实需求出现后，再增加 background spawn/read/wait。

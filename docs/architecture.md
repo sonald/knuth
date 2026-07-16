@@ -132,6 +132,12 @@ first-writer-wins 处理，原生 adapter 对同一 approval 只展示一个系�
 `FilesystemArtifactStore`，observation 只保留摘要和可查询路径；artifact 不从 ledger
 复水回上下文。secret 在事件 append 和 artifact 写入前脱敏。
 
+RLM 不增加新 runtime。内置 `rlm` skill 让 parent 用 `rlm_capture` 把当前 run 最近一条真实
+`user.message` 保存为最多 4 MiB 的 run-scoped artifact，再用 `rlm_query` 做有界 byte slice
+或 literal search；完整 query observation 不超过 12 KiB。query 只接受当前 run 内已提交、
+kind 正确且 bytes/SHA-256 完整匹配的 RLM artifact。parent 只把聚焦问题和小片段交给前台
+`delegate`，child 不直接读取 parent artifact；最终答案仍由 parent 汇总。详见 ADR-019。
+
 前台 subagent 复用普通 child `Run` 与 external-result 工具协议。root 调用
 `delegate(prompt)` 后进入 `WAITING_TOOL_RESULT`；Knuth IM 宿主按
 `(parent_run_id, parent_tool_call_id)` 派生唯一 child id，通过既有 live manager 驱动 child，

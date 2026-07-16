@@ -177,6 +177,42 @@ class FilesystemArtifactStore(ArtifactSinkProvider):
         path = self.path_for(run_id, artifact_id)
         return await anyio.Path(path).read_text(encoding="utf-8")
 
+    async def describe(
+        self,
+        run_id: str,
+        artifact_id: str,
+        *,
+        require_committed: bool = False,
+    ) -> StoredArtifact:
+        _safe_component(run_id, "run_id")
+        _safe_component(artifact_id, "artifact_id")
+        manifest = await anyio.to_thread.run_sync(self._load_manifest_sync, run_id)
+        entry = manifest["artifacts"].get(artifact_id)
+        if entry is None:
+            raise KeyError(artifact_id)
+        if require_committed and entry.get("state") != "committed":
+            raise ValueError(f"artifact {artifact_id} is not committed")
+        path = self._resolve_entry_path(run_id, entry)
+        if not path.exists():
+            raise FileNotFoundError(path)
+        kind = entry.get("kind")
+        sha256 = entry.get("sha256")
+        size = entry.get("bytes")
+        if (
+            not isinstance(kind, str)
+            or not isinstance(sha256, str)
+            or not isinstance(size, int)
+            or size < 0
+        ):
+            raise ValueError(f"invalid artifact metadata for {artifact_id}")
+        return StoredArtifact(
+            id=artifact_id,
+            path=str(path),
+            kind=kind,
+            sha256=sha256,
+            bytes=size,
+        )
+
     async def read_bytes_with_meta(
         self, run_id: str, artifact_id: str
     ) -> tuple[bytes, str | None]:
