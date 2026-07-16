@@ -7,7 +7,7 @@ from pathlib import Path
 import anyio
 from fastapi.testclient import TestClient
 
-from knuth.core.events import InferenceGenerationCompleted
+from knuth.core.events import InferenceAborted, InferenceGenerationCompleted
 from knuth.core.messages import InferenceMessage, InferenceRole, ToolCall
 from knuth.core.runtime_events import (
     ContextSnapshot,
@@ -21,9 +21,10 @@ from knuth_agui.live import LiveRunManager
 from knuth_agui import create_app
 from knuth_im.delegate import (
     FOREGROUND_CHILD_TOOL_NAMES,
+    ForegroundDelegateCatalog,
+    ForegroundDelegateConfig,
     ForegroundDelegateSupervisor,
     ForegroundDelegateToolProvider,
-    foreground_delegate_tool_names,
 )
 from knuth_runtime import (
     LedgerError,
@@ -109,6 +110,139 @@ class _SlowDelegateModel(_DelegateModel):
             yield event
 
 
+class _InterruptibleDelegateModel(_DelegateModel):
+    def __init__(self) -> None:
+        super().__init__()
+        self.child_started = anyio.Event()
+
+    async def stream(self, messages, tools, config, runtime=None):
+        if is_child_run_id(config.run_id):
+            self.child_started.set()
+            await runtime.abort_signal.wait_interrupted()
+            yield InferenceAborted(
+                generation_id=f"generation-{config.run_id}",
+                seq=1,
+                run_id=config.run_id,
+                reason=runtime.abort_signal.reason,
+            )
+            return
+        async for event in super().stream(messages, tools, config, runtime):
+            yield event
+
+
+class _RecursiveDelegateModel:
+    model = "recursive-delegate-test"
+
+    def __init__(self) -> None:
+        self.tools_by_prompt: dict[str, set[str]] = {}
+
+    async def stream(self, messages, tools, config, runtime=None):
+        prompt = next(
+            (
+                message.content
+                for message in reversed(messages)
+                if message.role == InferenceRole.USER
+                and isinstance(message.content, str)
+                and message.content in {"root", "recurse once", "leaf"}
+            ),
+            "",
+        )
+        self.tools_by_prompt[prompt] = {
+            item["function"]["name"]
+            for item in tools
+        }
+        delegate_result = next(
+            (
+                message
+                for message in messages
+                if message.role == InferenceRole.TOOL_RESULT
+                and message.tool_name == "delegate"
+            ),
+            None,
+        )
+        if prompt == "leaf":
+            content = "leaf answer"
+            tool_calls = []
+        elif delegate_result is None:
+            child_prompt = "recurse once" if prompt == "root" else "leaf"
+            content = None
+            tool_calls = [
+                ToolCall(
+                    tool_call_id=f"delegate-{config.run_id}",
+                    name="delegate",
+                    arguments={"prompt": child_prompt},
+                )
+            ]
+        else:
+            content = f"{prompt} saw {delegate_result.content}"
+            tool_calls = []
+        yield InferenceGenerationCompleted(
+            generation_id=f"generation-{config.run_id}",
+            seq=1,
+            run_id=config.run_id,
+            message=InferenceMessage(
+                role=InferenceRole.ASSISTANT,
+                content=content,
+                tool_calls=tool_calls,
+            ),
+        )
+
+
+class _TwoDelegateCallsModel:
+    model = "two-delegate-calls"
+
+    async def stream(self, messages, tools, config, runtime=None):
+        if is_child_run_id(config.run_id):
+            yield InferenceGenerationCompleted(
+                generation_id=f"generation-{config.run_id}",
+                seq=1,
+                run_id=config.run_id,
+                message=InferenceMessage(
+                    role=InferenceRole.ASSISTANT,
+                    content="child answer",
+                ),
+            )
+            return
+        yield InferenceGenerationCompleted(
+            generation_id=f"generation-{config.run_id}",
+            seq=1,
+            run_id=config.run_id,
+            message=InferenceMessage(
+                role=InferenceRole.ASSISTANT,
+                tool_calls=[
+                    ToolCall(
+                        tool_call_id="delegate-one",
+                        name="delegate",
+                        arguments={"prompt": "first child"},
+                        index=0,
+                    ),
+                    ToolCall(
+                        tool_call_id="delegate-two",
+                        name="delegate",
+                        arguments={"prompt": "second child"},
+                        index=1,
+                    ),
+                ],
+            ),
+        )
+
+
+def _delegate_runtime(model, config: ForegroundDelegateConfig):
+    catalog = ForegroundDelegateCatalog(config)
+    runtime = build_memory_runtime(
+        inference_client=model,
+        inference_config=InferenceConfig(),
+        ledger=MemoryRunLedger(),
+        tool_providers=[
+            create_cli_tool_provider(),
+            ForegroundDelegateToolProvider(),
+        ],
+        tool_names_for_run=catalog,
+    )
+    catalog.bind(runtime)
+    return runtime
+
+
 class ChildRunLedgerTests(unittest.TestCase):
     def test_child_provenance_and_turn_limit_survive_refold(self) -> None:
         async def exercise(ledger):
@@ -166,16 +300,8 @@ class ForegroundDelegateTests(unittest.TestCase):
     ) -> None:
         async def scenario():
             model = _DelegateModel()
-            runtime = build_memory_runtime(
-                inference_client=model,
-                inference_config=InferenceConfig(),
-                ledger=MemoryRunLedger(),
-                tool_providers=[
-                    create_cli_tool_provider(),
-                    ForegroundDelegateToolProvider(),
-                ],
-                tool_names_for_run=foreground_delegate_tool_names,
-            )
+            config = ForegroundDelegateConfig(max_depth=1, max_turns=6)
+            runtime = _delegate_runtime(model, config)
             parent_run_id = "run_parent_delegate"
             async with runtime.start("delegate this", run_id=parent_run_id) as session:
                 parent_result = await session.result()
@@ -184,7 +310,7 @@ class ForegroundDelegateTests(unittest.TestCase):
                 RunStatus.WAITING_TOOL_RESULT,
             )
 
-            supervisor = ForegroundDelegateSupervisor(runtime, max_turns=6)
+            supervisor = ForegroundDelegateSupervisor(runtime, config=config)
             manager = LiveRunManager(runtime)
             async with anyio.create_task_group() as task_group:
                 manager.bind(task_group)
@@ -249,13 +375,16 @@ class ForegroundDelegateTests(unittest.TestCase):
     def test_delegate_http_endpoint_reloads_prompt_from_the_parent_ledger(self) -> None:
         async def prepare():
             model = _DelegateModel()
+            config = ForegroundDelegateConfig(max_depth=1)
+            catalog = ForegroundDelegateCatalog(config)
             runtime = build_memory_runtime(
                 inference_client=model,
                 inference_config=InferenceConfig(),
                 ledger=MemoryRunLedger(),
                 tool_providers=[ForegroundDelegateToolProvider()],
-                tool_names_for_run=foreground_delegate_tool_names,
+                tool_names_for_run=catalog,
             )
+            catalog.bind(runtime)
             async with runtime.start(
                 "delegate this",
                 run_id="run_parent_delegate_http",
@@ -266,7 +395,10 @@ class ForegroundDelegateTests(unittest.TestCase):
         runtime = anyio.run(prepare)
         app = create_app(
             runtime,
-            delegate_supervisor=ForegroundDelegateSupervisor(runtime),
+            delegate_supervisor=ForegroundDelegateSupervisor(
+                runtime,
+                config=ForegroundDelegateConfig(max_depth=1),
+            ),
         )
         with TestClient(app) as client:
             response = client.post(
@@ -293,18 +425,21 @@ class ForegroundDelegateTests(unittest.TestCase):
     def test_cancelled_http_wait_does_not_cancel_the_host_owned_child(self) -> None:
         async def scenario():
             model = _SlowDelegateModel()
+            config = ForegroundDelegateConfig(max_depth=1)
+            catalog = ForegroundDelegateCatalog(config)
             runtime = build_memory_runtime(
                 inference_client=model,
                 inference_config=InferenceConfig(),
                 ledger=MemoryRunLedger(),
                 tool_providers=[ForegroundDelegateToolProvider()],
-                tool_names_for_run=foreground_delegate_tool_names,
+                tool_names_for_run=catalog,
             )
+            catalog.bind(runtime)
             parent_run_id = "run_parent_delegate_disconnect"
             async with runtime.start("delegate this", run_id=parent_run_id) as session:
                 await session.result()
 
-            supervisor = ForegroundDelegateSupervisor(runtime)
+            supervisor = ForegroundDelegateSupervisor(runtime, config=config)
             manager = LiveRunManager(runtime)
             request_scope: anyio.CancelScope | None = None
 
@@ -352,13 +487,16 @@ class ForegroundDelegateTests(unittest.TestCase):
         async def scenario():
             model = _DelegateModel()
             ledger = MemoryRunLedger()
+            config = ForegroundDelegateConfig(max_depth=1)
+            catalog = ForegroundDelegateCatalog(config)
             runtime = build_memory_runtime(
                 inference_client=model,
                 inference_config=InferenceConfig(),
                 ledger=ledger,
                 tool_providers=[ForegroundDelegateToolProvider()],
-                tool_names_for_run=foreground_delegate_tool_names,
+                tool_names_for_run=catalog,
             )
+            catalog.bind(runtime)
             parent_run_id = "run_parent_delegate_orphan"
             tool_call_id = "delegate-call-1"
             async with runtime.start("delegate this", run_id=parent_run_id) as session:
@@ -370,6 +508,8 @@ class ForegroundDelegateTests(unittest.TestCase):
                 parent_run_id=parent_run_id,
                 parent_tool_call_id=tool_call_id,
                 max_turns=8,
+                agent_definition_digest=config.agent_definition_digest,
+                policy_cap_digest=config.policy_cap_digest(1),
             )
             await ledger.apply(
                 child_run_id,
@@ -390,7 +530,7 @@ class ForegroundDelegateTests(unittest.TestCase):
                     ),
                 ),
             )
-            supervisor = ForegroundDelegateSupervisor(runtime)
+            supervisor = ForegroundDelegateSupervisor(runtime, config=config)
             manager = LiveRunManager(runtime)
             await supervisor.resolve(
                 parent_run_id,
@@ -403,6 +543,138 @@ class ForegroundDelegateTests(unittest.TestCase):
             "explicit crash recovery is required",
         ):
             anyio.run(scenario)
+
+    def test_recursive_delegate_respects_depth_and_builds_a_run_tree(self) -> None:
+        async def scenario():
+            config = ForegroundDelegateConfig(
+                max_depth=2,
+                max_children_per_root=4,
+                max_turns=5,
+            )
+            model = _RecursiveDelegateModel()
+            runtime = _delegate_runtime(model, config)
+            root_id = "run_recursive_delegate"
+            async with runtime.start("root", run_id=root_id) as session:
+                await session.result()
+
+            supervisor = ForegroundDelegateSupervisor(runtime, config=config)
+            manager = LiveRunManager(runtime)
+            async with anyio.create_task_group() as task_group:
+                manager.bind(task_group)
+                resolved = await supervisor.resolve(
+                    root_id,
+                    f"delegate-{root_id}",
+                    manager,
+                )
+                await manager.shutdown()
+                task_group.cancel_scope.cancel()
+
+            self.assertEqual(
+                await runtime.status(root_id),
+                RunStatus.WAITING_TOOL_RESULT,
+            )
+            async with runtime.resume(root_id) as session:
+                root_result = await session.result()
+            direct = await runtime.child_runs(root_id)
+            nested = await runtime.child_runs(direct[0].id)
+            return runtime, model, resolved, root_result, direct, nested
+
+        runtime, model, resolved, root_result, direct, nested = anyio.run(scenario)
+        self.assertEqual(resolved["status"], "resolved")
+        self.assertEqual(root_result.status, RunStatus.SUCCEEDED)
+        self.assertEqual(len(direct), 1)
+        self.assertEqual(len(nested), 1)
+        self.assertEqual(direct[0].parent_run_id, "run_recursive_delegate")
+        self.assertEqual(nested[0].parent_run_id, direct[0].id)
+        self.assertIn("delegate", model.tools_by_prompt["recurse once"])
+        self.assertNotIn("delegate", model.tools_by_prompt["leaf"])
+        self.assertTrue(direct[0].agent_definition_digest)
+        self.assertTrue(direct[0].policy_cap_digest)
+        self.assertTrue(nested[0].agent_definition_digest)
+        self.assertTrue(nested[0].policy_cap_digest)
+
+        app = create_app(runtime)
+        with TestClient(app) as client:
+            threads = client.get("/threads").json()["threads"]
+        self.assertEqual(len(threads), 1)
+        self.assertEqual(threads[0]["threadId"], "run_recursive_delegate")
+        self.assertEqual(len(threads[0]["children"]), 1)
+        self.assertEqual(len(threads[0]["children"][0]["children"]), 1)
+
+    def test_root_child_quota_blocks_a_second_child(self) -> None:
+        async def scenario():
+            config = ForegroundDelegateConfig(
+                max_depth=1,
+                max_children_per_root=1,
+                max_turns=4,
+            )
+            runtime = _delegate_runtime(_TwoDelegateCallsModel(), config)
+            root_id = "run_delegate_quota"
+            async with runtime.start("root", run_id=root_id) as session:
+                await session.result()
+            supervisor = ForegroundDelegateSupervisor(runtime, config=config)
+            manager = LiveRunManager(runtime)
+            async with anyio.create_task_group() as task_group:
+                manager.bind(task_group)
+                await supervisor.resolve(root_id, "delegate-one", manager)
+                async with runtime.resume(root_id) as session:
+                    waiting = await session.result()
+                self.assertEqual(waiting.status, RunStatus.WAITING_TOOL_RESULT)
+                try:
+                    await supervisor.resolve(root_id, "delegate-two", manager)
+                except LedgerError as exc:
+                    error = str(exc)
+                else:
+                    error = None
+                finally:
+                    await manager.shutdown()
+                    task_group.cancel_scope.cancel()
+            return error
+
+        self.assertIn("child limit", anyio.run(scenario) or "")
+
+    def test_stop_on_waiting_parent_routes_to_the_active_child(self) -> None:
+        async def scenario():
+            config = ForegroundDelegateConfig(max_depth=1)
+            model = _InterruptibleDelegateModel()
+            runtime = _delegate_runtime(model, config)
+            root_id = "run_delegate_stop_route"
+            async with runtime.start("delegate this", run_id=root_id) as session:
+                await session.result()
+            supervisor = ForegroundDelegateSupervisor(runtime, config=config)
+            manager = LiveRunManager(runtime)
+            resolution: dict | None = None
+
+            async def drive() -> None:
+                nonlocal resolution
+                resolution = await supervisor.resolve(
+                    root_id,
+                    "delegate-call-1",
+                    manager,
+                )
+
+            async with anyio.create_task_group() as task_group:
+                manager.bind(task_group)
+                task_group.start_soon(drive)
+                await model.child_started.wait()
+                interrupted = await supervisor.interrupt(root_id, manager)
+                with anyio.fail_after(1):
+                    while resolution is None:
+                        await anyio.sleep(0)
+                await manager.shutdown()
+                task_group.cancel_scope.cancel()
+            return runtime, interrupted, resolution
+
+        runtime, interrupted, resolution = anyio.run(scenario)
+        self.assertTrue(interrupted)
+        assert resolution is not None
+        self.assertEqual(resolution["status"], "resolved")
+        self.assertEqual(resolution["childStatus"], "interrupted")
+        self.assertEqual(resolution["outcome"], "failed")
+        self.assertEqual(
+            anyio.run(runtime.status, "run_delegate_stop_route"),
+            RunStatus.WAITING_TOOL_RESULT,
+        )
 
 
 if __name__ == "__main__":

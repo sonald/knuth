@@ -191,6 +191,8 @@ class AgentRuntime:
         parent_run_id: str | None = None,
         parent_tool_call_id: str | None = None,
         max_turns: int = 32,
+        agent_definition_digest: str | None = None,
+        policy_cap_digest: str | None = None,
         listeners: Iterable[RuntimeEventListener] = (),
         images: Iterable[UserImageInput] = (),
     ) -> RunSession:
@@ -203,6 +205,8 @@ class AgentRuntime:
             parent_run_id=parent_run_id,
             parent_tool_call_id=parent_tool_call_id,
             max_turns=max_turns,
+            agent_definition_digest=agent_definition_digest,
+            policy_cap_digest=policy_cap_digest,
             listeners=(*self._default_listeners, *listeners),
             images=images,
         )
@@ -474,6 +478,20 @@ class AgentRuntime:
 
     async def runs(self, limit: int = 20) -> list[AgentRun]:
         return await self._services.ledger.list_runs(limit)
+
+    async def root_runs(self, limit: int = 20) -> list[AgentRun]:
+        return await self._services.ledger.list_root_runs(limit)
+
+    async def child_runs(
+        self,
+        parent_run_id: str,
+        *,
+        limit: int = 100,
+    ) -> list[AgentRun]:
+        return await self._services.ledger.list_child_runs(
+            parent_run_id,
+            limit=limit,
+        )
 
     async def events(
         self,

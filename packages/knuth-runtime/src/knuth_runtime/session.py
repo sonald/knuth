@@ -47,6 +47,8 @@ class RunSession:
         parent_run_id: str | None = None,
         parent_tool_call_id: str | None = None,
         max_turns: int = 32,
+        agent_definition_digest: str | None = None,
+        policy_cap_digest: str | None = None,
         listeners: Iterable[RuntimeEventListener] = (),
         runtime_options: InferenceRuntimeOptions | None = None,
         images: Iterable[UserImageInput] = (),
@@ -60,6 +62,8 @@ class RunSession:
         self._parent_run_id = parent_run_id
         self._parent_tool_call_id = parent_tool_call_id
         self._max_turns = max_turns
+        self._agent_definition_digest = agent_definition_digest
+        self._policy_cap_digest = policy_cap_digest
         self._initial_listeners = tuple(listeners)
         self._runtime_options = runtime_options
         self._exit_stack: AsyncExitStack | None = None
@@ -194,6 +198,8 @@ class RunSession:
                         parent_run_id=self._parent_run_id,
                         parent_tool_call_id=self._parent_tool_call_id,
                         max_turns=self._max_turns,
+                        agent_definition_digest=self._agent_definition_digest,
+                        policy_cap_digest=self._policy_cap_digest,
                     ),
                     UserMessageDraft(content=self._prompt, images=images),
                 ]

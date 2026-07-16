@@ -186,6 +186,47 @@ async def _existing_status(
         return None
 
 
+def _thread_payload(run: Any, children: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "threadId": run.id,
+        "runId": run.id,
+        "status": run.status.value,
+        "query": run.query,
+        "createdAt": run.created_at,
+        "updatedAt": run.updated_at,
+        "steps": run.steps,
+        "lastSeq": run.last_seq,
+        "parentRunId": run.parent_run_id,
+        "parentToolCallId": run.parent_tool_call_id,
+        "children": children,
+    }
+
+
+async def _thread_tree(
+    runtime: AgentRuntime,
+    run: Any,
+    *,
+    seen: frozenset[str] = frozenset(),
+    depth: int = 0,
+) -> dict[str, Any]:
+    if run.id in seen or depth >= 16:
+        return _thread_payload(run, [])
+    next_seen = seen | {run.id}
+    children = await runtime.child_runs(run.id)
+    return _thread_payload(
+        run,
+        [
+            await _thread_tree(
+                runtime,
+                child,
+                seen=next_seen,
+                depth=depth + 1,
+            )
+            for child in children
+        ],
+    )
+
+
 async def _session_factory(
     runtime: AgentRuntime,
     *,
@@ -534,19 +575,10 @@ def create_app(
 
     @app.get("/threads")
     async def threads(limit: int = 20) -> dict[str, list[dict[str, Any]]]:
-        runs = await runtime.runs(limit=limit)
+        runs = await runtime.root_runs(limit=limit)
         return {
             "threads": [
-                {
-                    "threadId": run.id,
-                    "runId": run.id,
-                    "status": run.status.value,
-                    "query": run.query,
-                    "createdAt": run.created_at,
-                    "updatedAt": run.updated_at,
-                    "steps": run.steps,
-                    "lastSeq": run.last_seq,
-                }
+                await _thread_tree(runtime, run)
                 for run in runs
             ]
         }
@@ -651,6 +683,10 @@ def create_app(
             raise HTTPException(status_code=400, detail="request body must be an object")
         run_id = _run_id_from_control_body(body)
         interrupted = await manager.interrupt(run_id)
+        if not interrupted and delegate_supervisor is not None:
+            interrupt_delegate = getattr(delegate_supervisor, "interrupt", None)
+            if interrupt_delegate is not None:
+                interrupted = await interrupt_delegate(run_id, manager)
         if interrupted:
             return {"runId": run_id, "interrupted": True}
         status = await _existing_status(runtime, run_id)

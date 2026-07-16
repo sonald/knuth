@@ -34,6 +34,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   FormEvent,
+  Fragment,
   ReactNode,
   useCallback,
   useEffect,
@@ -542,6 +543,13 @@ function groupThreads(threads: ThreadSummary[]): ThreadGroup[] {
   }));
 }
 
+function flattenThreads(threads: ThreadSummary[]): ThreadSummary[] {
+  return threads.flatMap((thread) => [
+    thread,
+    ...flattenThreads(thread.children ?? []),
+  ]);
+}
+
 function upsertItem(items: TimelineItem[], next: TimelineItem): TimelineItem[] {
   const index = items.findIndex((item) => item.id === next.id);
   if (index === -1) {
@@ -653,9 +661,10 @@ export function KnuthIMApp() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [nativeApprovalInFlight, setNativeApprovalInFlight] = useState(false);
 
+  const allThreads = useMemo(() => flattenThreads(threads), [threads]);
   const activeThread = useMemo(
-    () => threads.find((thread) => thread.threadId === activeThreadId),
-    [activeThreadId, threads],
+    () => allThreads.find((thread) => thread.threadId === activeThreadId),
+    [activeThreadId, allThreads],
   );
 
   const groupedThreads = useMemo(() => groupThreads(threads), [threads]);
@@ -1685,7 +1694,7 @@ export function KnuthIMApp() {
   const selectThread = async (threadId: string) => {
     const selection = ++threadSelectionRef.current;
     streamGenerationRef.current += 1;
-    const thread = threads.find((item) => item.threadId === threadId);
+    const thread = allThreads.find((item) => item.threadId === threadId);
     abortRef.current?.abort();
     abortRef.current = null;
     setRunning(false);
@@ -1918,6 +1927,35 @@ export function KnuthIMApp() {
     syncPendingApprovals,
   ]);
 
+  const renderThread = (thread: ThreadSummary, depth = 0): ReactNode => (
+    <Fragment key={thread.threadId}>
+      <button
+        type="button"
+        className={
+          thread.threadId === activeThreadId
+            ? "convItem active"
+            : "convItem"
+        }
+        style={{ paddingLeft: `${14 + depth * 16}px` }}
+        onClick={() => void selectThread(thread.threadId)}
+      >
+        {depth > 0 ? <ChevronRight size={12} aria-hidden="true" /> : null}
+        <span className={`convDot ${statusTone(thread.status)}`} />
+        <span className="convBody">
+          <span className="convTitle">{threadTitle(thread)}</span>
+          <span className="convMeta">
+            <span className="convStatus">{shortStatus(thread.status)}</span>
+            <span>·</span>
+            <span>{formatThreadTime(thread.updatedAt || thread.createdAt)}</span>
+          </span>
+        </span>
+      </button>
+      {(thread.children ?? []).map((child) =>
+        renderThread(child, depth + 1),
+      )}
+    </Fragment>
+  );
+
   return (
     <div className="app">
       <aside className="sidebar" aria-label="Conversations">
@@ -1939,28 +1977,7 @@ export function KnuthIMApp() {
             groupedThreads.map((group) => (
               <section key={group.label} className="convGroup">
                 <div className="convGroupLabel">{group.label}</div>
-                {group.threads.map((thread) => (
-                  <button
-                    key={thread.threadId}
-                    type="button"
-                    className={
-                      thread.threadId === activeThreadId
-                        ? "convItem active"
-                        : "convItem"
-                    }
-                    onClick={() => void selectThread(thread.threadId)}
-                  >
-                    <span className={`convDot ${statusTone(thread.status)}`} />
-                    <span className="convBody">
-                      <span className="convTitle">{threadTitle(thread)}</span>
-                      <span className="convMeta">
-                        <span className="convStatus">{shortStatus(thread.status)}</span>
-                        <span>·</span>
-                        <span>{formatThreadTime(thread.updatedAt || thread.createdAt)}</span>
-                      </span>
-                    </span>
-                  </button>
-                ))}
+                {group.threads.map((thread) => renderThread(thread))}
               </section>
             ))
           ) : (

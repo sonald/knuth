@@ -63,6 +63,9 @@ client tool 默认属于 unknown/untrusted binding，先产生 durable approval�
 `POST /delegate`；服务端忽略客户端提供的 prompt/child/result 字段，重新读取 ledger 后创建
 或附着唯一 child Run。响应 `resolved` 只表示 parent tool result 已落库，客户端仍需显式
 调用 `/agent` resume；`blocked` 表示 child 停在需要另行处理的 durable 控制点。
+`GET /threads` 只返回 root runs，并按 parent provenance 递归嵌入 `children`。对等待中的
+parent 调用 `/stop` 时，若它没有 active session，host 会把停止路由到当前最深 active child；
+普通连接断开仍不停止任何 child。
 
 ## `present_ui` v1
 

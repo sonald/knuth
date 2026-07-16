@@ -1075,7 +1075,7 @@ ledger 实现、middleware patch、projection writer、interrupt controller 等�
 - AG-UI tool argument delta（已实现）；
 - `present_ui`（args 内 `schema_version: 1`，已实现）；
 - native approval adapter（已实现）；
-- foreground delegate child run（第一版一层只读 child，已实现）。
+- foreground delegate child run（初始一层只读版本，已实现）。
 
 不做：background subagent、WorkflowRun、StreamingToolProvider。
 
@@ -1083,10 +1083,10 @@ ledger 实现、middleware patch、projection writer、interrupt controller 等�
 
 范围：
 
-- subagent 深度/数量与 per-child `max_turns`；
+- subagent 深度/数量、per-child `max_turns`、definition/policy cap digest 与 child tree
+  （已实现）；
 - RLM skill/tool；
 - 一个 pure tool cache；
-- child run UI tree。
 
 只有真实需求出现后，再增加 background spawn/read/wait。
 

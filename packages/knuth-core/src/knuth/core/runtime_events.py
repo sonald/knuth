@@ -91,6 +91,8 @@ class RunCreatedDraft(RuntimeEventDraftBase):
     max_turns: int = Field(default=32, ge=1)
     parent_run_id: str | None = None
     parent_tool_call_id: str | None = None
+    agent_definition_digest: str | None = None
+    policy_cap_digest: str | None = None
 
 
 class UserMessageDraft(RuntimeEventDraftBase):

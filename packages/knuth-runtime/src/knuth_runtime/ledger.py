@@ -159,6 +159,8 @@ class RunLedger(Protocol):
         parent_run_id: str | None = None,
         parent_tool_call_id: str | None = None,
         max_turns: int = 32,
+        agent_definition_digest: str | None = None,
+        policy_cap_digest: str | None = None,
     ) -> AgentRun:
         ...
 
@@ -177,6 +179,17 @@ class RunLedger(Protocol):
 
     async def list_runs(
         self, limit: int = 20, status: RunStatus | None = None
+    ) -> list[AgentRun]:
+        ...
+
+    async def list_root_runs(self, limit: int = 20) -> list[AgentRun]:
+        ...
+
+    async def list_child_runs(
+        self,
+        parent_run_id: str,
+        *,
+        limit: int = 100,
     ) -> list[AgentRun]:
         ...
 
@@ -572,6 +585,11 @@ def reduce_run_event(
             has_parent_run == has_parent_call,
             "child run provenance requires both parent_run_id and parent_tool_call_id",
         )
+        _require(
+            (draft.agent_definition_digest is None)
+            == (draft.policy_cap_digest is None),
+            "run definition and policy cap digests must be provided together",
+        )
         if has_parent_run:
             assert draft.parent_run_id is not None
             assert draft.parent_tool_call_id is not None
@@ -593,6 +611,8 @@ def reduce_run_event(
                 max_turns=draft.max_turns,
                 parent_run_id=draft.parent_run_id,
                 parent_tool_call_id=draft.parent_tool_call_id,
+                agent_definition_digest=draft.agent_definition_digest,
+                policy_cap_digest=draft.policy_cap_digest,
                 last_seq=seq,
             )
         )
@@ -1356,6 +1376,8 @@ class _LedgerMixin[TxnT]:
         parent_run_id: str | None = None,
         parent_tool_call_id: str | None = None,
         max_turns: int = 32,
+        agent_definition_digest: str | None = None,
+        policy_cap_digest: str | None = None,
     ) -> AgentRun:
         run_id = run_id or f"run_{uuid4().hex}"
         await self.apply(
@@ -1365,6 +1387,8 @@ class _LedgerMixin[TxnT]:
                 parent_run_id=parent_run_id,
                 parent_tool_call_id=parent_tool_call_id,
                 max_turns=max_turns,
+                agent_definition_digest=agent_definition_digest,
+                policy_cap_digest=policy_cap_digest,
             ),
         )
         return await self.get_run(run_id)
@@ -1631,6 +1655,25 @@ class MemoryRunLedger(_LedgerMixin[None]):
         if status is not None:
             runs = [run for run in runs if run.status == status]
         return runs[:limit]
+
+    async def list_root_runs(self, limit: int = 20) -> list[AgentRun]:
+        roots = [run for run in self._runs.values() if run.parent_run_id is None]
+        roots.sort(key=lambda run: run.created_at, reverse=True)
+        return roots[:limit]
+
+    async def list_child_runs(
+        self,
+        parent_run_id: str,
+        *,
+        limit: int = 100,
+    ) -> list[AgentRun]:
+        children = [
+            run
+            for run in self._runs.values()
+            if run.parent_run_id == parent_run_id
+        ]
+        children.sort(key=lambda run: run.created_at)
+        return children[:limit]
 
     async def list_events(
         self,
@@ -2036,6 +2079,35 @@ class SQLiteRunLedger(_LedgerMixin[sqlite3.Connection]):
         params += (limit,)
         with self._connect() as conn:
             return self._select(conn, AgentRun, sql, params)
+
+    @_threaded
+    def list_root_runs(self, limit: int = 20) -> list[AgentRun]:
+        with self._connect() as conn:
+            runs = self._select(
+                conn,
+                AgentRun,
+                "select data_json from runs order by created_at desc",
+            )
+        return [run for run in runs if run.parent_run_id is None][:limit]
+
+    @_threaded
+    def list_child_runs(
+        self,
+        parent_run_id: str,
+        *,
+        limit: int = 100,
+    ) -> list[AgentRun]:
+        with self._connect() as conn:
+            runs = self._select(
+                conn,
+                AgentRun,
+                "select data_json from runs order by created_at",
+            )
+        return [
+            run
+            for run in runs
+            if run.parent_run_id == parent_run_id
+        ][:limit]
 
     @_threaded
     def list_events(

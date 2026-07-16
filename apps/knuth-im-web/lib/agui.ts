@@ -42,6 +42,9 @@ export type ThreadSummary = {
   updatedAt: string;
   steps: number;
   lastSeq: number;
+  parentRunId?: string | null;
+  parentToolCallId?: string | null;
+  children?: ThreadSummary[];
 };
 
 export type PendingApproval = {

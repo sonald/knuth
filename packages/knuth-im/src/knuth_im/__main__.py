@@ -12,9 +12,10 @@ import uvicorn
 from knuth_agui import create_agui_client_tool_provider, create_app
 
 from knuth_im.delegate import (
+    ForegroundDelegateCatalog,
+    ForegroundDelegateConfig,
     ForegroundDelegateSupervisor,
     ForegroundDelegateToolProvider,
-    foreground_delegate_tool_names,
 )
 from knuth_im.runtime_factory import build_runtime, load_dotenv
 
@@ -118,17 +119,23 @@ def main(argv: Sequence[str] | None = None) -> None:
         os.chdir(config.workspace)
     client_tool_provider = create_agui_client_tool_provider()
     delegate_provider = ForegroundDelegateToolProvider()
+    delegate_config = ForegroundDelegateConfig()
+    delegate_catalog = ForegroundDelegateCatalog(delegate_config)
     runtime = build_runtime(
         db_path=config.db_path,
         tool_providers=[client_tool_provider, delegate_provider],
-        tool_names_for_run=foreground_delegate_tool_names,
+        tool_names_for_run=delegate_catalog,
     )
+    delegate_catalog.bind(runtime)
     app = create_app(
         runtime,
         auth_token=config.auth_token,
         native_approval_token=config.native_approval_token,
         client_tool_provider=client_tool_provider,
-        delegate_supervisor=ForegroundDelegateSupervisor(runtime),
+        delegate_supervisor=ForegroundDelegateSupervisor(
+            runtime,
+            config=delegate_config,
+        ),
     )
     uvicorn.run(app, host=config.host, port=config.port)
 

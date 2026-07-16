@@ -136,10 +136,14 @@ first-writer-wins 处理，原生 adapter 对同一 approval 只展示一个系�
 `delegate(prompt)` 后进入 `WAITING_TOOL_RESULT`；Knuth IM 宿主按
 `(parent_run_id, parent_tool_call_id)` 派生唯一 child id，通过既有 live manager 驱动 child，
 再从 child terminal event 重建确定性 observation 并提交到原 parent tool call。child
-`run.created` 持久化 parent provenance 与实际 `max_turns`，refold 后不丢失。第一版 child
-catalog 固定收窄为 `read_file/glob/grep/skill`，不包含 delegate、client tool 或写/执行工具，
-因此只支持一层只读前台委派。宿主不会隐式 resume parent；renderer 在 result 已落库后显式
-重开 parent stream。无本地 live session 的 `RUNNING` child 不自动接管。详见 ADR-017。
+`run.created` 持久化 parent provenance、实际 `max_turns`、agent definition digest 与 policy
+cap digest，refold 后不丢失。宿主沿 durable parent 链重建深度和 root 配额：非叶子 child
+catalog 只包含 `read_file/glob/grep/skill/delegate`，叶子移除 `delegate`，所有层都不包含
+client tool 或写/执行工具。配置漂移时既有 child catalog 变为空集合，不会被热更新扩大权限。
+宿主只递归驱动前台 child，不提供 background spawn/read/wait；最外层 parent 仍由 renderer
+在 result 已落库后显式重开。`/threads` 返回嵌套 child tree，停止等待中的 parent 会路由到
+当前最深 active child。无本地 live session 的 `RUNNING` child 不自动接管。详见 ADR-017、
+ADR-018。
 
 ## CLI 与 IM
 
