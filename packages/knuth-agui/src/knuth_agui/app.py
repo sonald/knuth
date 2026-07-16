@@ -298,7 +298,13 @@ def _tool_result_observation(body: dict[str, Any]) -> str:
 
     if isinstance(value, str):
         return value
-    return json.dumps(value, ensure_ascii=False, default=str)
+    return json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
 
 
 def _is_authorized(request: Request, auth_token: str) -> bool:
@@ -605,6 +611,8 @@ def create_app(
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="approval not found") from exc
+        except LedgerError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         return approval.model_dump(mode="json", by_alias=True)
 
     @app.get("/threads/{thread_id}/artifacts/{artifact_id}")

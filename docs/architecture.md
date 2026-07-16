@@ -55,6 +55,9 @@ runtime events 通过 `RunLedger.apply` / `apply_many` 写入，状态和查询�
 `model.completed/failed/aborted` 与其唯一状态后继都使用一次 `apply_many`，恢复时不会看到
 半套语义。
 
+审批与 external client-tool result 使用 first-writer-wins：相同决定或相同 canonical payload
+重试直接返回已有投影，不重复追加事件；不同决定或 payload 返回 conflict。
+
 `RunLedger` 是持久状态的唯一写入口。工具批次、中断收口等多事件语义必须使用单事务
 写入，避免恢复时看到半套事实。
 

@@ -2050,6 +2050,73 @@ class EventDrivenRuntimeTests(unittest.TestCase):
                 Path(workspace, "x.txt").read_text(encoding="utf-8"), "hello"
             )
 
+    def test_concurrent_approval_resolution_is_first_writer_wins(self) -> None:
+        class RacingLedger(MemoryRunLedger):
+            def __init__(self) -> None:
+                super().__init__()
+                self.block_resolution_reads = False
+                self.resolution_reads = 0
+                self.both_read = anyio.Event()
+                self.release = anyio.Event()
+
+            async def get_approval(self, approval_id):
+                approval = await super().get_approval(approval_id)
+                if self.block_resolution_reads and approval.status.value == "pending":
+                    self.resolution_reads += 1
+                    if self.resolution_reads == 2:
+                        self.both_read.set()
+                    await self.release.wait()
+                return approval
+
+        async def scenario():
+            ledger = RacingLedger()
+            run_id = await _setup_awaiting_approval(ledger)
+            approval_id = f"appr_{run_id}_c1"
+            runtime = build_memory_runtime(
+                inference_client=ScriptedInferenceClient(
+                    [InferenceMessage(role=InferenceRole.ASSISTANT, content="unused")]
+                ),
+                inference_config=InferenceConfig(),
+                ledger=ledger,
+            )
+            outcomes: list[str] = []
+
+            async def resolve(decision: str) -> None:
+                try:
+                    approval = (
+                        await runtime.approve(approval_id)
+                        if decision == "approved"
+                        else await runtime.deny(approval_id)
+                    )
+                except LedgerError as exc:
+                    outcomes.append(f"conflict:{exc}")
+                else:
+                    outcomes.append(f"resolved:{approval.status.value}")
+
+            ledger.block_resolution_reads = True
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(resolve, "approved")
+                tg.start_soon(resolve, "denied")
+                await ledger.both_read.wait()
+                ledger.release.set()
+
+            approval = await ledger.get_approval(approval_id)
+            events = await ledger.list_events(run_id)
+            return outcomes, approval, events
+
+        outcomes, approval, events = anyio.run(scenario)
+        self.assertEqual(
+            len([item for item in outcomes if item.startswith("resolved:")]), 1
+        )
+        self.assertEqual(
+            len([item for item in outcomes if item.startswith("conflict:")]), 1
+        )
+        self.assertIn(approval.status.value, {"approved", "denied"})
+        self.assertEqual(
+            len([event for event in events if event.type == "approval.resolved"]),
+            1,
+        )
+
     def test_approval_resume_executes_tool_in_fresh_runtime(self) -> None:
         """CLI approve/resume are separate processes; execute must not rely on
         a registry index warmed by the original propose path."""

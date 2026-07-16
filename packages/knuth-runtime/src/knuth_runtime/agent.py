@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,7 +11,13 @@ from knuth.core.events import (
     InferenceGenerationCompleted,
     RuntimeEvent,
 )
-from knuth.core.invocations import Approval, ToolInvocation, ToolInvocationStatus
+from knuth.core.invocations import (
+    Approval,
+    ApprovalStatus,
+    ToolInvocation,
+    ToolInvocationStatus,
+    canonical_json,
+)
 from knuth.core.messages import InferenceMessage, InferenceRole, UserImageInput
 from knuth.core.runs import AgentRun
 from knuth.core.skills import SkillInfo
@@ -65,6 +72,65 @@ from knuth_runtime.redaction import RegexSecretRedactor
 from knuth_runtime.result import RunResult
 from knuth_runtime.services import RuntimeServices
 from knuth_runtime.session import RunSession
+
+
+def _approval_resolution_conflict(
+    approval: Approval, requested: Literal["approved", "denied"]
+) -> LedgerError:
+    return LedgerError(
+        f"approval resolution conflict for {approval.id}: "
+        f"already {approval.status.value}, requested {requested}"
+    )
+
+
+def _external_result_payload_hash(
+    *, outcome: str, observation: str, tool_status: str | None
+) -> str:
+    payload = canonical_json(
+        {
+            "outcome": outcome,
+            "observation": observation,
+            "tool_status": tool_status,
+        }
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+async def _committed_external_result_hash(
+    ledger: RunLedger, invocation: ToolInvocation
+) -> str | None:
+    if not invocation.observation_recorded or invocation.last_event_seq < 1:
+        return None
+    events = await ledger.list_events(
+        invocation.run_id,
+        after_seq=invocation.last_event_seq - 1,
+    )
+    completed = next(
+        (
+            event
+            for event in events
+            if event.seq == invocation.last_event_seq
+            and event.type == "tool.invocation_completed"
+            and event.tool_call_id == invocation.tool_call_id
+        ),
+        None,
+    )
+    if completed is None:
+        return None
+    return _external_result_payload_hash(
+        outcome=completed.outcome,
+        observation=completed.observation,
+        tool_status=completed.tool_status,
+    )
+
+
+def _external_result_conflict(
+    tool_call_id: str, existing_hash: str, requested_hash: str
+) -> LedgerError:
+    return LedgerError(
+        f"external tool result conflict for {tool_call_id}: "
+        f"existing payload hash {existing_hash}, requested {requested_hash}"
+    )
 
 
 @dataclass(frozen=True)
@@ -159,10 +225,28 @@ class AgentRuntime:
     ) -> Approval:
         ledger = self._services.ledger
         approval = await ledger.get_approval(approval_id)
-        await ledger.apply(
-            approval.run_id,
-            ApprovalResolvedDraft(approval_id=approval_id, resolution=resolution),
+        expected = (
+            ApprovalStatus.APPROVED
+            if resolution == "approved"
+            else ApprovalStatus.DENIED
         )
+        if approval.status != ApprovalStatus.PENDING:
+            if approval.status == expected:
+                return approval
+            raise _approval_resolution_conflict(approval, resolution)
+        try:
+            await ledger.apply(
+                approval.run_id,
+                ApprovalResolvedDraft(approval_id=approval_id, resolution=resolution),
+            )
+        except LedgerError:
+            # A competing client may have committed after our read.
+            approval = await ledger.get_approval(approval_id)
+            if approval.status == expected:
+                return approval
+            if approval.status != ApprovalStatus.PENDING:
+                raise _approval_resolution_conflict(approval, resolution) from None
+            raise
         return await ledger.get_approval(approval_id)
 
     async def resolve_unknown(
@@ -214,16 +298,40 @@ class AgentRuntime:
             raise KeyError(
                 f"tool invocation {tool_call_id} does not belong to run {run_id}"
             )
-        await ledger.apply(
-            run_id,
-            ToolInvocationCompletedDraft(
-                tool_call_id=tool_call_id,
-                tool_name=invocation.tool_name,
-                outcome=outcome,
-                observation=observation,
-                tool_status=tool_status,
-            ),
+        requested_hash = _external_result_payload_hash(
+            outcome=outcome,
+            observation=observation,
+            tool_status=tool_status,
         )
+        existing_hash = await _committed_external_result_hash(ledger, invocation)
+        if existing_hash is not None:
+            if existing_hash == requested_hash:
+                return invocation
+            raise _external_result_conflict(
+                tool_call_id, existing_hash, requested_hash
+            )
+        try:
+            await ledger.apply(
+                run_id,
+                ToolInvocationCompletedDraft(
+                    tool_call_id=tool_call_id,
+                    tool_name=invocation.tool_name,
+                    outcome=outcome,
+                    observation=observation,
+                    tool_status=tool_status,
+                ),
+            )
+        except LedgerError:
+            # A competing result may have committed while this request was in flight.
+            invocation = await ledger.get_invocation(tool_call_id)
+            existing_hash = await _committed_external_result_hash(ledger, invocation)
+            if existing_hash == requested_hash:
+                return invocation
+            if existing_hash is not None:
+                raise _external_result_conflict(
+                    tool_call_id, existing_hash, requested_hash
+                ) from None
+            raise
         await self._run_after_tool_result_committed(run_id)
         return await ledger.get_invocation(tool_call_id)
 

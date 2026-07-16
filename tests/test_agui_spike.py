@@ -820,7 +820,18 @@ class AGUIM2Tests(unittest.TestCase):
                     "result": {"href": "http://localhost:3000/", "locale": "en-US"},
                 },
             )
-            self.assertEqual(duplicate.status_code, 409, duplicate.text)
+            self.assertEqual(duplicate.status_code, 200, duplicate.text)
+            self.assertEqual(duplicate.json()["status"], "succeeded")
+            conflict = client.post(
+                "/tool_result",
+                json={
+                    "runId": run_id,
+                    "toolCallId": "client-call-1",
+                    "result": {"href": "http://example.com/", "locale": "en-US"},
+                },
+            )
+            self.assertEqual(conflict.status_code, 409, conflict.text)
+            self.assertIn("payload hash", conflict.json()["detail"])
             self.assertEqual(
                 client.get(f"/threads/{run_id}/tool-requests").json()["requests"],
                 [],
@@ -860,6 +871,18 @@ class AGUIM2Tests(unittest.TestCase):
         self.assertIn(
             "browser_context",
             [name for tool in global_tools if (name := _tool_name(tool)) is not None],
+        )
+        events = anyio.run(runtime.events, run_id)
+        self.assertEqual(
+            len(
+                [
+                    event
+                    for event in events
+                    if event.type == "tool.invocation_completed"
+                    and event.tool_call_id == "client-call-1"
+                ]
+            ),
+            1,
         )
 
     def test_mixed_tool_batch_waits_in_plan_order(self) -> None:
@@ -954,6 +977,51 @@ class AGUIM2Tests(unittest.TestCase):
         self.assertEqual(approvals[0]["title"], "Approve tool call: shell")
         self.assertEqual(approvals[0]["preview"]["tool"], "shell")
         self.assertEqual(approvals[0]["preview"]["args"]["command"], "pwd")
+
+    def test_approval_resolution_retry_is_idempotent_and_conflict_is_409(
+        self,
+    ) -> None:
+        runtime = self._approval_runtime()
+        app = create_app(runtime)
+        run_id = "run_approval_idempotency_1"
+        with TestClient(app) as client:
+            events = self._post_agent(
+                client,
+                {
+                    "threadId": run_id,
+                    "messages": [{"role": "user", "content": "where am I?"}],
+                },
+            )
+            approval_id = next(
+                event["value"]["approvalId"]
+                for event in events
+                if event["type"] == "CUSTOM"
+                and event["name"] == "knuth.approval_requested"
+            )
+            first = client.post(
+                "/approve",
+                json={"approvalId": approval_id, "decision": "approved"},
+            )
+            repeated = client.post(
+                "/approve",
+                json={"approvalId": approval_id, "decision": "approved"},
+            )
+            conflict = client.post(
+                "/approve",
+                json={"approvalId": approval_id, "decision": "denied"},
+            )
+
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(repeated.status_code, 200, repeated.text)
+        self.assertEqual(first.json()["status"], "approved")
+        self.assertEqual(repeated.json()["status"], "approved")
+        self.assertEqual(conflict.status_code, 409, conflict.text)
+        self.assertIn("resolution conflict", conflict.json()["detail"])
+        durable = anyio.run(runtime.events, run_id)
+        self.assertEqual(
+            len([event for event in durable if event.type == "approval.resolved"]),
+            1,
+        )
 
     def test_reopening_waiting_approval_thread_returns_409_not_failed_stream(
         self,

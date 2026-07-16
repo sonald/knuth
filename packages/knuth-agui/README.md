@@ -23,8 +23,8 @@ AgentRuntime
 - `GET /threads/{threadId}/tool-requests`：从 ledger 恢复待完成的 client-tool 请求
 - `POST /stop`：中断 live active work
 - `POST /pause`：请求 live invocation 在下一安全点进入可恢复暂停
-- `POST /approve`：解决审批，调用方随后打开/附着 `/agent`
-- `POST /tool_result`：记录 client-tool result，调用方随后继续 `/agent`
+- `POST /approve`：幂等解决审批；冲突决定返回 409，调用方随后打开/附着 `/agent`
+- `POST /tool_result`：幂等记录 client-tool result；冲突 payload 返回 409，调用方随后继续 `/agent`
 
 SSE 断开只取消订阅，不终止 live invocation。生命周期语义见
 [ADR-013](../../docs/decisions/ADR-013-agui-live-invocation-lifecycle.md)。

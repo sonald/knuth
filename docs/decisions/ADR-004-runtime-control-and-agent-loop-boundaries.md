@@ -37,6 +37,12 @@ public façade 类名保留 `AgentRuntime`，但它暴露的是 `RuntimeControl`
 - `cancel(run_id, reason)`：当前只终止 `WAITING_APPROVAL`。
 - `RunSession.request_pause(reason)`：只登记 invocation-scoped cooperative request，由 loop 在下一安全点写入 `PAUSED`；`AgentRuntime` 不按 `run_id` 直接暂停 live work。
 
+approval resolution 与 external client-tool result 都是 first-writer-wins 控制操作。同一
+approval 的相同 resolution、同一 tool call 的相同 canonical result payload 重试返回已有结果，
+不再追加事件；冲突 resolution/payload 返回 `LedgerError`，transport 映射为 conflict。当前
+external result 的 canonical payload 由 outcome、observation 与 tool status 组成，完成事件本身
+是判重依据，不增加独立 dedup 实体。
+
 跨多个事实的一次语义转换必须走 `RunLedger.apply_many(...)`：start 原子写
 `run.created + user.message`；terminal continue 原子写 `user.message + run.resumed`；模型
 canonical outcome 与 `tool.batch_planned`、`run.succeeded`、`verification.failed`、
