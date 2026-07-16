@@ -8,6 +8,7 @@ duplicate active prompt is rejected.
 from __future__ import annotations
 
 import unittest
+from types import SimpleNamespace
 
 import anyio
 
@@ -23,8 +24,9 @@ from knuth.core.types import RunStatus
 from knuth_llmd import InferenceConfig
 from knuth_runtime import MemoryRunLedger, build_memory_runtime
 from knuth_toold import AllowAllPolicy, ToolBroker, ToolManifest, ToolRegistry
-from knuth_agui.live import DuplicateActivePromptError, LiveRunManager
+from knuth_agui.agent_stream import stream_agui_event_feed
 from knuth_agui.feed import stream_event_feed
+from knuth_agui.live import DuplicateActivePromptError, LiveRunManager
 
 
 class _WaitingModel:
@@ -195,6 +197,48 @@ def _factory(runtime, prompt, run_id):
 
 
 class LiveManagerTests(unittest.TestCase):
+    def test_agui_run_started_waits_until_live_run_is_ready(self) -> None:
+        class Subscriber:
+            async def aclose(self) -> None:
+                pass
+
+        class Fanout:
+            def remove(self, subscriber) -> None:
+                pass
+
+        async def scenario():
+            live = SimpleNamespace(
+                ready=anyio.Event(),
+                startup_error=None,
+                fanout=Fanout(),
+            )
+            stream = stream_agui_event_feed(
+                object(),
+                "run_ready",
+                live=live,
+                subscriber=Subscriber(),
+                observe_only=False,
+                after_seq=0,
+            )
+            frames: list[str] = []
+
+            async def read_first_frame() -> None:
+                frames.append(await anext(stream))
+
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(read_first_frame)
+                await anyio.sleep(0)
+                self.assertEqual(frames, [])
+                live.ready.set()
+                with anyio.fail_after(1):
+                    while not frames:
+                        await anyio.sleep(0)
+                tg.cancel_scope.cancel()
+            await stream.aclose()
+            return frames[0]
+
+        self.assertIn("RUN_STARTED", anyio.run(scenario))
+
     def test_running_run_can_detach_and_reattach_with_cursor_replay(self) -> None:
         async def scenario():
             runtime = _runtime(_WaitingModel())

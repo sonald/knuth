@@ -992,6 +992,7 @@ export function KnuthIMApp() {
           }
           setRunning(true);
           setError(undefined);
+          void refresh();
           setTimelineItems((current) =>
             upsertItem(current, {
               id: `run_${runId}`,
@@ -1650,6 +1651,7 @@ export function KnuthIMApp() {
     setClientToolQueue([]);
     thinkingIdRef.current = null;
     setError(undefined);
+    void refresh();
   };
 
   // UI stop: interrupt active work server-side, then drop the local SSE
@@ -2156,6 +2158,8 @@ export function KnuthIMApp() {
               <Paperclip size={16} />
             </button>
             <textarea
+              id="knuth-composer"
+              name="message"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
               placeholder={

@@ -33,17 +33,19 @@ async def stream_agui_event_feed(
     replayed_model_completion = False
     feed_owns_subscriber = False
     try:
-        # Transport lifecycle is connection-scoped and must not depend on
-        # whether the transient runtime start event raced into the subscriber
-        # before the durable replay snapshot.
-        yield encode_sse(run_started(thread_id, thread_id))
-
         feed_attached = None
         if live is not None and subscriber is not None:
             await live.ready.wait()
+            # Transport lifecycle is connection-scoped and must not depend on
+            # whether the transient runtime start event raced into the
+            # subscriber. Waiting for ``ready`` also guarantees a normal invoke
+            # is already visible in the durable thread list.
+            yield encode_sse(run_started(thread_id, thread_id))
             if live.startup_error is not None:
                 raise live.startup_error
             feed_attached = (live.fanout, subscriber)
+        else:
+            yield encode_sse(run_started(thread_id, thread_id))
 
         feed_owns_subscriber = feed_attached is not None
         async for frame in stream_event_feed(
