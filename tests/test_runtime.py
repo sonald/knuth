@@ -1125,6 +1125,66 @@ def _build_runtime(client, section_providers=None, message_middlewares=None):
 
 
 class EventDrivenRuntimeTests(unittest.TestCase):
+    def test_entry_event_groups_roll_back_on_injected_failure(self) -> None:
+        class FailingLedger(MemoryRunLedger):
+            def __init__(self) -> None:
+                super().__init__()
+                self.fail_type = None
+                self.batches: list[list[str]] = []
+
+            async def apply_many(self, run_id, drafts):
+                batch = list(drafts)
+                self.batches.append([draft.type for draft in batch])
+                return await super().apply_many(run_id, batch)
+
+            def _apply_in_txn(
+                self, txn, run_id, draft, *, generated_fields=None
+            ):
+                if self.fail_type is not None and isinstance(draft, self.fail_type):
+                    raise RuntimeError("injected entry failure")
+                return super()._apply_in_txn(
+                    txn,
+                    run_id,
+                    draft,
+                    generated_fields=generated_fields,
+                )
+
+        async def scenario():
+            ledger = FailingLedger()
+            runtime = build_memory_runtime(
+                inference_client=ScriptedInferenceClient(
+                    [InferenceMessage(role=InferenceRole.ASSISTANT, content="done")]
+                ),
+                inference_config=InferenceConfig(),
+                ledger=ledger,
+            )
+            ledger.fail_type = UserMessageDraft
+            with self.assertRaisesRegex(RuntimeError, "injected entry failure"):
+                async with runtime.start("hello", run_id="run_atomic_start"):
+                    pass
+
+            ledger.fail_type = None
+            first = await runtime.run_once("first")
+            before = await ledger.list_events(first.run_id)
+            ledger.fail_type = RunResumedDraft
+            with self.assertRaisesRegex(RuntimeError, "injected entry failure"):
+                async with runtime.continue_run(first.run_id, "second"):
+                    pass
+            return (
+                await ledger.list_events("run_atomic_start"),
+                before,
+                await ledger.list_events(first.run_id),
+                await ledger.get_run(first.run_id),
+                ledger.batches,
+            )
+
+        start_events, before, after, continued_run, batches = anyio.run(scenario)
+        self.assertEqual(start_events, [])
+        self.assertEqual(after, before)
+        self.assertEqual(continued_run.status, RunStatus.SUCCEEDED)
+        self.assertIn(["run.created", "user.message"], batches)
+        self.assertIn(["user.message", "run.resumed"], batches)
+
     def test_user_image_is_stored_as_artifact_and_hydrated_for_model(self) -> None:
         async def scenario():
             client = CapturingScriptedClient(

@@ -3,12 +3,15 @@ from __future__ import annotations
 from collections.abc import Iterable
 from contextlib import AsyncExitStack
 from typing import Self
+from uuid import uuid4
 
 import anyio
 
 from knuth.core.events import (
+    DurableRuntimeEventDraft,
     RunInvocationEndedDraft,
     RunInvocationStartedDraft,
+    RunCreatedDraft,
     RunResumedDraft,
     UserMessageDraft,
     ledger_message_id,
@@ -164,10 +167,7 @@ class RunSession:
         if self._mode == "start":
             if self._prompt is None:
                 raise ValueError("prompt is required to start a new run")
-            run = await self._services.ledger.create_run(
-                self._prompt, run_id=self._run_id
-            )
-            self._run_id = run.id
+            self._run_id = self._run_id or f"run_{uuid4().hex}"
             return
         if self._run_id is None:
             raise ValueError("run_id is required")
@@ -177,26 +177,30 @@ class RunSession:
             if self._prompt is None:
                 raise RuntimeError("start session missing prompt")
             images = await self._store_images(invocation.run_id)
-            event = await invocation.emit(
-                UserMessageDraft(content=self._prompt, images=images)
+            events = await invocation.emit_many(
+                [
+                    RunCreatedDraft(query=self._prompt),
+                    UserMessageDraft(content=self._prompt, images=images),
+                ]
             )
-            await self._run_after_user_message_committed(invocation, event.seq)
+            await self._run_after_user_message_committed(invocation, events[-1].seq)
             return
         run = await self._services.ledger.get_run(invocation.run_id)
         if self._mode == "continue":
             if self._prompt is None:
                 raise ValueError("prompt is required to continue a run")
             images = await self._store_images(invocation.run_id)
-            event = await invocation.emit(
-                UserMessageDraft(content=self._prompt, images=images)
-            )
-            await self._run_after_user_message_committed(invocation, event.seq)
             # A finished or interrupted run continues by opening a fresh turn:
             # the new user input flips it back to RUNNING. The abandoned work of
             # an INTERRUPTED run is never replayed; the loop starts from durable
             # context.
+            drafts: list[DurableRuntimeEventDraft] = [
+                UserMessageDraft(content=self._prompt, images=images)
+            ]
             if run.status in {RunStatus.SUCCEEDED, RunStatus.INTERRUPTED}:
-                await invocation.emit(RunResumedDraft(cause="user_message"))
+                drafts.append(RunResumedDraft(cause="user_message"))
+            events = await invocation.emit_many(drafts)
+            await self._run_after_user_message_committed(invocation, events[0].seq)
             return
         # resume: unlock through the ledger; pending approvals make this fail
         # loudly instead of silently re-entering the loop. INTERRUPTED and
