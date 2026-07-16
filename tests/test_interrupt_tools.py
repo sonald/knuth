@@ -8,10 +8,8 @@ import anyio
 
 from knuth.core.events import InferenceAborted
 from knuth.core.invocations import (
-    ToolCallDecision,
     ToolEffect,
     ToolInvocation,
-    ToolInvocationStatus,
     ToolRisk,
     args_hash_for,
 )
@@ -135,6 +133,27 @@ class _BlockingTool:
 
     async def invoke(self, invocation, ctx: ToolRuntimeContext):
         await anyio.sleep(100)
+
+
+class _ReleasableTool:
+    def __init__(self) -> None:
+        self.started = anyio.Event()
+        self.release = anyio.Event()
+
+    @property
+    def manifest(self) -> ToolManifest:
+        return ToolManifest(
+            name="releasable",
+            description="finishes when the test releases it",
+            parameters={"type": "object", "properties": {}},
+            effect=ToolEffect.READ,
+            risk=ToolRisk.LOW,
+        )
+
+    async def invoke(self, invocation, ctx: ToolRuntimeContext):
+        self.started.set()
+        await self.release.wait()
+        return ToolResult.success(content="finished")
 
 
 class _RaisingOnInterruptTool:
@@ -339,6 +358,27 @@ class LoopToolInterruptTests(unittest.TestCase):
         completed = [e for e in events if e.type == "tool.invocation_completed"]
         self.assertTrue(completed)
         self.assertEqual(completed[-1].outcome, "interrupted")
+
+    def test_pause_waits_for_active_tool_then_stops_at_closed_batch(self) -> None:
+        async def scenario():
+            tool = _ReleasableTool()
+            runtime = self._build(tool)
+            async with runtime.start("go") as session:
+                await tool.started.wait()
+                requested = session.request_pause()
+                tool.release.set()
+                result = await session.result()
+                events = await runtime.events(session.run_id)
+            return requested, result, events
+
+        requested, result, events = anyio.run(scenario)
+        self.assertTrue(requested)
+        self.assertEqual(result.status, RunStatus.PAUSED)
+        types = [event.type for event in events]
+        self.assertLess(
+            types.index("tool.invocation_completed"), types.index("run.paused")
+        )
+        self.assertLess(types.index("tool.batch_closed"), types.index("run.paused"))
 
     def test_active_tool_interrupt_runs_redaction_checkpoint(self) -> None:
         big = "interrupted observation " + ("x" * 5000)

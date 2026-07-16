@@ -116,9 +116,9 @@ Knuth 需要一种 synthetic runtime/conversation fact，用于在下一次 mode
 
 notice policy 是：active work 被 `user_stop` 放弃后，写一条简短 notice 表达“上一轮由用户停止，不要默认重试旧动作”。active model work 被放弃时，notice 承载被丢弃的 assistant partial 事实；active tool batch 被 Ctrl+C 时，仍先写 tool observations 并关闭 batch，再在合法 conversation boundary 写 notice。waiting 状态本地退出不写 notice。
 
-### 8. `RunSession` 拥有 live interrupt，`AgentRuntime` 不维护 session 列表
+### 8. `RunSession` 拥有 live interrupt 与 cooperative pause，`AgentRuntime` 不维护 session 列表
 
-`RunSession` 是一次 `RunInvocation` 的 live handle，拥有 invocation task、live observation hub、listener queues、result awaiting 和 live interrupt handling。向正在运行的 invocation 发送 interrupt 应通过 active `RunSession` 或其 owner 完成。
+`RunSession` 是一次 `RunInvocation` 的 live handle，拥有 invocation task、live observation hub、listener queues、result awaiting、live interrupt 和 cooperative pause。向正在运行的 invocation 发送 interrupt/pause 应通过 active `RunSession` 或其 owner 完成。
 
 `AgentRuntime` 是 durable control façade，不应该维护一张 active session registry，也不应该提供暗示“runtime 总能找到任意 live run”的 `interrupt(run_id)` 内部查找语义。
 
@@ -133,6 +133,8 @@ notice policy 是：active work 被 `user_stop` 放弃后，写一条简短 noti
 `RunSession.interrupt(...)` 需要通过 `InterruptController` 唤醒当前阻塞 await，但 durable 解释仍只发生在 safe point。safe point 捕获 cancellation 时必须检查 `signal.interrupted`：只有显式 signal 已触发才可解释为 interrupt 并 shield 落账；普通 session teardown 或 task-group cancellation 必须传播，不能伪造 `run.interrupted`。
 
 `RunSession.interrupt(...) -> bool` 的返回值只表示本次调用是否首次触发 sticky signal，不保证当时仍有 active work，也不保证 durable state 已经完成 `INTERRUPTED` 转换。
+
+`RunSession.request_pause(...)` 同样是 sticky request，但不唤醒或取消模型/工具 await。loop 只在下一外部效果前消费它，例如模型请求前、模型 canonical outcome 已提交后、工具执行前、两个工具之间或 batch 关闭后。终态和 approval/external-result wait 优先；host 不能通过 `AgentRuntime.pause(run_id)` 绕过 live owner 直接写 `PAUSED`。
 
 ### 9. Force stop 是 driver/supervisor 逃生口
 
@@ -182,7 +184,7 @@ CLI 启动或 Ctrl+C 退出交互后重新进入时，不应总是显示空 prom
 - 移除 `RUNNING` from resumable status 必须和 host live manager 的 attach/reentry 路由一起落地；不能让 RUNNING run 因不再 resumable 而直接掉到普通 409。
 - CLI 需要统一 foreground input / interrupt driver，去掉只在部分入口存在的 Ctrl+C 处理，避免 `_read_line` 用非 daemon worker 无界等待导致退出卡住。
 - AG-UI 需要把 passive disconnect 与 explicit stop 分开；`/pause` 若表达 UI stop，应迁移到 interrupt/stop 语义，而不是写 `PAUSED`。
-- `RunSession` 需要提供 live interrupt 能力；AG-UI/daemon 这类多连接环境可在 host/transport 层维护 live manager，但 `AgentRuntime` 不维护 active session 列表。
+- `RunSession` 提供 live interrupt 与 cooperative pause；AG-UI/daemon 这类多连接环境在 host/transport 层维护 live manager，`AgentRuntime` 不维护 active session 列表。
 - Context reconstruction 需要支持 `ModelVisibleNotice` 这类 synthetic notice：ledger 语义不是普通 user message，推理投影是 `InferenceMessage.role=User`。
 - interrupt cancellation path 上的 durable ledger writes 必须 shield；否则底层取消唤醒可能吞掉本应用来收口状态的 durable facts。
 - RunLedger 需要支持 `apply_many(...)` 或等价单事务 multi-draft append，用于把 tool-batch interrupt collapse 写成原子 durable fact 序列。

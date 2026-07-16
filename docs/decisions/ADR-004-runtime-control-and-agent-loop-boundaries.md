@@ -34,9 +34,15 @@ public façade 类名保留 `AgentRuntime`，但它暴露的是 `RuntimeControl`
 - `resume(run_id, listeners=()) -> RunSession`：返回一个尚未启动的 async context manager。进入 session 时不追加用户消息，从当前 durable state 继续推进。
 - `run_once(prompt)`：保留为 convenience API；它等价于 `async with start(prompt) as session: await session.result()`。
 - `approve(approval_id)` / `deny(approval_id)`：只解决 approval 决策，不自动 resume。
-- `pause(run_id, reason)` / `cancel(run_id, reason)`：显式 runtime control 语义，分别进入 `PAUSED` / `CANCELLED`。
+- `cancel(run_id, reason)`：当前只终止 `WAITING_APPROVAL`。
+- `RunSession.request_pause(reason)`：只登记 invocation-scoped cooperative request，由 loop 在下一安全点写入 `PAUSED`；`AgentRuntime` 不按 `run_id` 直接暂停 live work。
 
-`RunSession` 是一次 `RunInvocation` 的 temporary live handle。`start(...)` / `continue_run(...)` / `resume(...)` 调用本身不启动 agent loop；进入 `async with` 后才创建或准备 run、注册初始 listeners、发出 transient `run.invocation.started`、启动 agent loop。agent loop 完成或失败后，runtime 发出 transient `run.invocation.ended`，再关闭 listener 队列并等待短暂 drain。
+跨多个事实的一次语义转换必须走 `RunLedger.apply_many(...)`：start 原子写
+`run.created + user.message`；terminal continue 原子写 `user.message + run.resumed`；模型
+canonical outcome 与 `tool.batch_planned`、`run.succeeded`、`verification.failed`、
+`run.failed` 或 `run.paused` 中的唯一后继一起提交。
+
+`RunSession` 是一次 `RunInvocation` 的 temporary live handle。它同时拥有 live interrupt 和 cooperative pause request。`start(...)` / `continue_run(...)` / `resume(...)` 调用本身不启动 agent loop；进入 `async with` 后才创建或准备 run、注册初始 listeners、发出 transient `run.invocation.started`、启动 agent loop。agent loop 完成或失败后，runtime 发出 transient `run.invocation.ended`，再关闭 listener 队列并等待短暂 drain。
 
 `RuntimeEventListener` 是对象形态的观察者，不是裸 callback。它声明 `RuntimeEventInterest`，并异步处理匹配到的 `RuntimeEvent`。`RuntimeEventInterest` 支持精确 dotted event type、dotted type prefix、durable/transient durability 过滤；prefix matching 只是 observation-layer convenience，不把 `namespace` / `name` 重新加回 `RuntimeEvent` 模型或 `EventStore` schema。
 
@@ -58,7 +64,7 @@ checkpoint 上的消息注入、遮蔽、替换或压缩走 `MessageMiddleware`�
 
 第一版 `HookPoint` 只放在状态边界或外部副作用前，不铺满所有内部步骤。`run.before_turn` 放在 context build 之前。Hook point 不自动对应 RuntimeEvent；只有 hook 导致的状态结果才形成 timeline fact。
 
-当 blocking hook 或 runtime control 导致 pause / cancel 时，runtime 应追加 durable `run.paused` / `run.cancelled` 事件来解释 `PAUSED` / `CANCELLED` 状态变化。`CANCELLED` 表达主动终止，不复用 `FAILED`。
+当 cooperative pause、blocking hook 或 runtime control 导致 pause / cancel 时，runtime 应追加 durable `run.paused` / `run.cancelled` 事件来解释 `PAUSED` / `CANCELLED` 状态变化。pause 不取消 active model/tool；终态或 waiting state 优先于尚未落账的 pause request。`CANCELLED` 表达主动终止，不复用 `FAILED`。
 
 `ToolBroker` 是 agent loop 面向工具 workflow 的门面。agent loop 形成 `ToolIntent` 后交给 `ToolBroker.propose/execute`，不直接知道 registry、provider、policy 或 approval 的组合细节。被拒绝的工具请求应通过 canonical `tool.completed(outcome="denied")` 回到模型上下文，让模型恢复，而不是把 run 直接置为 failed/cancelled。
 
@@ -72,7 +78,7 @@ clarification / ask-user 类能力不属于当前 v0 边界。当前实现删除
 - `run_id` 对新 start session 来说在进入 context 后才可用；如果未来需要先创建 run 再启动 invocation，可以另行引入 `create_run + drive` 高级 API。
 - `RunSession` listener scope 固定为当前 run/current invocation；all-runs observation 留给未来 runtime-level 或 daemon-level API。
 - listener 实例可以复用，但 runtime 不替 listener 做 session state 隔离；有状态 renderer 应每个 `RunSession` 新建实例。
-- 当前不提前加入 `run.paused` / `run.cancelled` event union；等 `pause/cancel` 或 blocking hooks 有真实生产路径时，再连同 serialization 和测试一起实现。
+- `run.paused` / `run.cancelled` 已随真实 pause/cancel 路径进入 event union；通用 blocking hooks 仍未实现。
 - approval resolution 和 run resume 是两步，调用方必须显式创建 resume `RunSession` 并挂好 listeners。
 - `deny` 不是 run failure；resume 时应把 denied tool request 转成 `tool.completed(outcome="denied")`，再让模型继续。
 - v0 hook 设计保持窄权限，避免提前引入 patch replay、mutation persistence、冲突合并和审计复杂度。

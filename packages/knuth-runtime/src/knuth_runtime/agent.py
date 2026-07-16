@@ -243,19 +243,6 @@ class AgentRuntime:
         """Current run projection: status, open batch, and pending approvals."""
         return await self._services.ledger.run_state(run_id)
 
-    async def pause(self, run_id: str) -> RunStatus:
-        """Mark an in-flight run as paused so it can be resumed later.
-
-        Only transitions runs that are actively progressing; waiting or
-        terminal statuses are left untouched.
-        """
-        ledger = self._services.ledger
-        run = await ledger.get_run(run_id)
-        if run.status in {RunStatus.CREATED, RunStatus.RUNNING}:
-            await ledger.apply(run_id, RunPausedDraft(reason="paused by user"))
-            run = await ledger.get_run(run_id)
-        return run.status
-
     async def cancel(self, run_id: str, reason: str = "cancelled by user") -> RunStatus:
         """Atomically terminate a run waiting for tool approval."""
         ledger = self._services.ledger

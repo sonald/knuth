@@ -38,8 +38,8 @@ CLI、Web 或 Electron。
 - `continue_run` 追加用户输入；
 - `resume` 从已有等待点继续；
 - `approve` / `deny` 只解决审批；
-- `pause` 进入可恢复状态；
 - active invocation 由其所有者通过 `RunSession.interrupt` 停止；
+- active invocation 通过 `RunSession.request_pause` 在下一安全点进入可恢复暂停；
 - `cancel` 当前只终止 `WAITING_APPROVAL`，并原子关闭审批与工具批次。
 
 `RunSession` 只代表一次进程内 invocation。持久 run、状态和历史属于 ledger，不属于
@@ -50,6 +50,10 @@ session。`RuntimeEventListener` 只观察，不返回控制决策。
 `InferenceEvent` 表达模型边界的流式事实；`RuntimeEvent` 表达运行时语义。durable
 runtime events 通过 `RunLedger.apply` / `apply_many` 写入，状态和查询视图由事件同步
 投影得到。
+
+`run.created + user.message`、terminal continue 的 `user.message + run.resumed`，以及
+`model.completed/failed/aborted` 与其唯一状态后继都使用一次 `apply_many`，恢复时不会看到
+半套语义。
 
 `RunLedger` 是持久状态的唯一写入口。工具批次、中断收口等多事件语义必须使用单事务
 写入，避免恢复时看到半套事实。

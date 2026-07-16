@@ -31,7 +31,9 @@ session 管理，而不把 HTTP/SSE 语义泄漏进 runtime。
   `knuth.tool_result_required` 只是低延迟通知，不是恢复依据。
 - `POST /stop` 表示用户停止 active work：live manager 调用 `RunSession.interrupt`，runtime
   在 safe point 写入 `INTERRUPTED` 语义。
-- `POST /pause` 只表示可恢复暂停，不再承载 UI stop。
+- `POST /pause` 由 live manager 调用 `RunSession.request_pause`，立即返回
+  `pause_requested`；真正的 `run.paused` 只在 loop 安全点写入。没有 live invocation 时不按
+  `run_id` 直接改 ledger（已经 `PAUSED` 可幂等返回，其余状态返回 409）。
 - approval 和 client-tool result 仍先落库解决控制点，再由前端打开/附着 `/agent` 流继续。
 - client-tool result 提交响应不确定时，前端先重查 pending request：仍存在则重试同一结果，
   已消失则直接继续 `/agent`，不能把传输失败伪造成工具失败。

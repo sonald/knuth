@@ -24,11 +24,12 @@ invocation 成功，仍可通过 `continue_run` 继续。
 
 **RunInvocation**：推进一个 run 的单次 live 尝试，例如 start、continue 或 resume。
 
-**RunSession**：一个 `RunInvocation` 的进程内 async handle，拥有 task、live observation
-和 interrupt。它不是 durable session。
+**RunSession**：一个 `RunInvocation` 的进程内 async handle，拥有 task、live observation、
+interrupt 和 cooperative pause request。它不是 durable session。
 
-**RuntimeControl**：`AgentRuntime` 暴露的显式状态操作，包括 start、continue、resume、
-approve、deny、pause 和 cancel。观察者不能代替控制面。
+**RuntimeControl**：显式状态操作边界。start、continue、resume、approve、deny、cancel 由
+`AgentRuntime` 暴露；active invocation 的 pause/interrupt 由其 `RunSession` 接收。观察者
+不能代替控制面。
 
 **InteractiveReentry**：host 重新进入 run 时先恢复当前 actionable state，而不是默认创建
 新 turn。approval、external tool wait、pause 与 live RUNNING 各走自己的恢复路径。
@@ -45,7 +46,8 @@ approve、deny、pause 和 cancel。观察者不能代替控制面。
 
 **RunInterrupted**：当前 invocation 被放弃，但 run 仍可由新的用户输入继续。
 
-**RunPaused**：同一未完成工作可以恢复的状态。用户 stop 不产生 pause。
+**RunPaused**：同一未完成工作可以恢复的状态。pause request 不取消正在运行的模型或工具，
+只在下一安全点落账；用户 stop 不产生 pause。
 
 **RunCancelled**：整个 run 被明确终止。当前 `AgentRuntime.cancel` 只处理
 `WAITING_APPROVAL`；active work 由 session owner interrupt。

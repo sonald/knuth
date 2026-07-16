@@ -531,11 +531,17 @@ def create_app(
         if not isinstance(body, dict):
             raise HTTPException(status_code=400, detail="request body must be an object")
         run_id = _run_id_from_control_body(body)
-        try:
-            status = await runtime.pause(run_id)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="run not found") from exc
-        return {"runId": run_id, "status": status.value}
+        if manager.request_pause(run_id):
+            return {"runId": run_id, "status": "pause_requested"}
+        status = await _existing_status(runtime, run_id)
+        if status is None:
+            raise HTTPException(status_code=404, detail="run not found")
+        if status == RunStatus.PAUSED:
+            return {"runId": run_id, "status": status.value}
+        raise HTTPException(
+            status_code=409,
+            detail=f"run {run_id} has no live invocation to pause",
+        )
 
     @app.post("/stop")
     async def stop(request: Request) -> dict[str, Any]:

@@ -27,6 +27,7 @@ from knuth.core.messages import (
     InferenceRole,
     ToolCall as CoreToolCall,
 )
+from knuth.core.types import RunStatus
 from knuth_cli.tools import create_cli_tool_provider
 from knuth_llmd import InferenceConfig
 from knuth_runtime import MemoryRunLedger, build_memory_runtime
@@ -1047,7 +1048,7 @@ class AGUIM2Tests(unittest.TestCase):
                 self.assertIn("first question", contents)
                 self.assertIn("second question", contents)
 
-    def test_pause_transitions_created_run(self) -> None:
+    def test_pause_requires_a_live_invocation(self) -> None:
         with tempfile.TemporaryDirectory() as workspace:
             ledger = MemoryRunLedger()
 
@@ -1058,8 +1059,9 @@ class AGUIM2Tests(unittest.TestCase):
             app = create_app(self._runtime(workspace, ledger=ledger))
             with TestClient(app) as client:
                 response = client.post("/pause", json={"runId": "run_pause_1"})
-                self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.json()["status"], "paused")
+                self.assertEqual(response.status_code, 409)
+            run = anyio.run(ledger.get_run, "run_pause_1")
+            self.assertEqual(run.status, RunStatus.CREATED)
 
 
 if __name__ == "__main__":

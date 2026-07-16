@@ -193,6 +193,14 @@ class LiveRunManager:
         self._require_tg().start_soon(self._enforce_deadline, live)
         return True
 
+    def request_pause(self, run_id: str, reason: str = "paused_by_user") -> bool:
+        """Ask a live session to pause at its next effect boundary."""
+        live = self._live.get(run_id)
+        if live is None:
+            return False
+        live.session.request_pause(reason)
+        return True
+
     async def _enforce_deadline(self, live: LiveRun) -> None:
         with anyio.move_on_after(self._deadline_s):
             await live.finished.wait()

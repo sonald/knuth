@@ -131,6 +131,17 @@ async def _interrupt_at_loop_boundary(invocation: RuntimeInvocation) -> None:
         notice=None,
     )
 
+
+async def _pause_at_safe_point(
+    invocation: RuntimeInvocation, safe_point: str
+) -> bool:
+    if not invocation.pause_requested:
+        return False
+    await invocation.emit(
+        RunPausedDraft(reason=f"{invocation.pause_reason} at {safe_point}")
+    )
+    return True
+
 EMPTY_ANSWER_FEEDBACK = (
     "Your previous answer was empty. Provide a concrete answer or call a tool."
 )
@@ -188,6 +199,8 @@ async def run_agent_loop(
         if invocation.interrupt_signal.interrupted and status in _ACTIVE_STATUSES_LOOP:
             await _interrupt_at_loop_boundary(invocation)
             return RunStatus.INTERRUPTED
+        if await _pause_at_safe_point(invocation, "loop_boundary"):
+            return RunStatus.PAUSED
 
         # Budget on committed model turns, not raw attempts: interrupted
         # attempts bump ``steps`` but never ``committed_turns``, so repeated
@@ -227,6 +240,8 @@ async def _run_step(
             run_id,
             MessageMiddlewareCheckpoint.BEFORE_MODEL_REQUEST,
         )
+    if await _pause_at_safe_point(invocation, "before_model_request"):
+        return RunStatus.PAUSED
     view = await services.context_builder.build(
         ctx,
         model_config_fingerprint=inference_config.model_dump_json(
@@ -470,6 +485,8 @@ async def _drive_open_batch(
         batch,
         lambda: _run_after_tool_result_committed(invocation),
     )
+    if await _pause_at_safe_point(invocation, "before_tool_proposal"):
+        return RunStatus.PAUSED
 
     # Propose: pure decision, safe to repeat after a crash.
     for inv in batch.by_status(ToolInvocationStatus.PROPOSED):
@@ -566,6 +583,8 @@ async def _drive_open_batch(
             )
             await _run_after_tool_result_committed(invocation)
             return RunStatus.INTERRUPTED
+        if await _pause_at_safe_point(invocation, "before_tool_execute"):
+            return RunStatus.PAUSED
 
         if await services.tool_broker.awaits_external_result(inv):
             await invocation.emit(

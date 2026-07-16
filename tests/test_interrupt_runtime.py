@@ -8,7 +8,7 @@ import anyio
 
 from knuth.core.events import InferenceAborted, InferenceGenerationCompleted
 from knuth.core.interrupts import InterruptSignal
-from knuth.core.messages import InferenceMessage, InferenceRole
+from knuth.core.messages import InferenceMessage, InferenceRole, ToolCall
 from knuth.core.types import RunStatus
 from knuth_llmd import InferenceConfig
 from knuth_runtime import MemoryRunLedger, build_memory_runtime
@@ -111,6 +111,70 @@ class _WaitingThenAbortingClient:
 
 
 class ModelAbortSafePointTests(unittest.TestCase):
+    def test_pause_waits_for_model_outcome_and_stops_before_tool_effect(self) -> None:
+        class _PauseBeforeToolClient:
+            model = "pause-before-tool"
+
+            def __init__(self) -> None:
+                self.started = anyio.Event()
+                self.release = anyio.Event()
+                self.calls = 0
+
+            async def stream(self, messages, tools, config, runtime=None):
+                self.calls += 1
+                if self.calls == 1:
+                    self.started.set()
+                    await self.release.wait()
+                    message = InferenceMessage(
+                        role=InferenceRole.ASSISTANT,
+                        tool_calls=[
+                            ToolCall(
+                                tool_call_id="c1",
+                                name="missing_tool",
+                                arguments={},
+                            )
+                        ],
+                    )
+                else:
+                    message = InferenceMessage(
+                        role=InferenceRole.ASSISTANT,
+                        content="done",
+                    )
+                yield InferenceGenerationCompleted(
+                    generation_id=f"g{self.calls}",
+                    seq=1,
+                    run_id=config.run_id,
+                    message=message,
+                )
+
+        async def scenario():
+            client = _PauseBeforeToolClient()
+            runtime = build_memory_runtime(
+                inference_client=client,
+                inference_config=InferenceConfig(),
+                ledger=MemoryRunLedger(),
+            )
+            async with runtime.start("hello") as session:
+                await client.started.wait()
+                first_request = session.request_pause()
+                repeated_request = session.request_pause()
+                client.release.set()
+                paused = await session.result()
+                run_id = session.run_id
+            paused_events = await runtime.events(run_id)
+            async with runtime.resume(run_id) as session:
+                resumed = await session.result()
+            return first_request, repeated_request, paused, resumed, paused_events
+
+        first, repeated, paused, resumed, events = anyio.run(scenario)
+        self.assertTrue(first)
+        self.assertFalse(repeated)
+        self.assertEqual(paused.status, RunStatus.PAUSED)
+        self.assertEqual(resumed.status, RunStatus.SUCCEEDED)
+        types = [event.type for event in events]
+        self.assertLess(types.index("tool.batch_planned"), types.index("run.paused"))
+        self.assertNotIn("tool.proposed", types)
+
     def test_model_abort_enters_interrupted_not_paused(self) -> None:
         async def scenario():
             runtime = build_memory_runtime(

@@ -14,7 +14,7 @@ from knuth.core.events import (
 )
 from knuth.core.types import EventDurability
 
-from knuth_runtime.interrupts import InterruptController
+from knuth_runtime.interrupts import InterruptController, PauseController
 from knuth_runtime.observation import LiveRuntimeObservation
 from knuth_runtime.services import RuntimeServices
 
@@ -28,11 +28,20 @@ class RuntimeInvocation:
     services: RuntimeServices
     observation: LiveRuntimeObservation
     interrupts: InterruptController
+    pauses: PauseController
 
     @property
     def interrupt_signal(self):
         """The invocation-scoped signal handed to the loop, llmd, and tools."""
         return self.interrupts.signal
+
+    @property
+    def pause_requested(self) -> bool:
+        return self.pauses.requested
+
+    @property
+    def pause_reason(self) -> str:
+        return self.pauses.reason or "paused_by_user"
 
     async def emit(self, event: RuntimeEventDraft) -> RuntimeEvent:
         if event.durability == EventDurability.DURABLE:

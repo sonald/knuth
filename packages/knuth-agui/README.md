@@ -22,7 +22,7 @@ AgentRuntime
 - `GET /threads/{threadId}/approvals`：待审批项
 - `GET /threads/{threadId}/tool-requests`：从 ledger 恢复待完成的 client-tool 请求
 - `POST /stop`：中断 live active work
-- `POST /pause`：进入可恢复暂停
+- `POST /pause`：请求 live invocation 在下一安全点进入可恢复暂停
 - `POST /approve`：解决审批，调用方随后打开/附着 `/agent`
 - `POST /tool_result`：记录 client-tool result，调用方随后继续 `/agent`
 

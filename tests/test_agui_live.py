@@ -80,6 +80,33 @@ class _TwoToolModel:
         )
 
 
+class _PausableToolModel:
+    model = "pausable-tool"
+
+    def __init__(self) -> None:
+        self.started = anyio.Event()
+        self.release = anyio.Event()
+
+    async def stream(self, messages, tools, config, runtime=None):
+        self.started.set()
+        await self.release.wait()
+        yield InferenceGenerationCompleted(
+            generation_id="g1",
+            seq=1,
+            run_id=config.run_id,
+            message=InferenceMessage(
+                role=InferenceRole.ASSISTANT,
+                tool_calls=[
+                    CoreToolCall(
+                        tool_call_id="c1",
+                        name="missing_tool",
+                        arguments={},
+                    )
+                ],
+            ),
+        )
+
+
 class _StuckTool:
     """Never checks the signal and never returns — a tool stuck off-safe-point."""
 
@@ -139,6 +166,29 @@ def _factory(runtime, prompt, run_id):
 
 
 class LiveManagerTests(unittest.TestCase):
+    def test_pause_routes_to_live_session_and_waits_for_safe_point(self) -> None:
+        async def scenario():
+            model = _PausableToolModel()
+            runtime = _runtime(model)
+            manager = LiveRunManager(runtime, deadline_s=5.0)
+            async with anyio.create_task_group() as tg:
+                manager.bind(tg)
+                live, _ = await manager.start_or_attach(
+                    "run_pause",
+                    prompt="go",
+                    build_factory=_factory(runtime, "go", "run_pause"),
+                )
+                await model.started.wait()
+                requested = manager.request_pause("run_pause")
+                model.release.set()
+                await live.finished.wait()
+                tg.cancel_scope.cancel()
+            return requested, await runtime.status("run_pause")
+
+        requested, status = anyio.run(scenario)
+        self.assertTrue(requested)
+        self.assertEqual(status, RunStatus.PAUSED)
+
     def test_disconnect_unsubscribes_but_run_continues(self) -> None:
         async def scenario():
             runtime = _runtime(_WaitingModel())

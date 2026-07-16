@@ -20,7 +20,7 @@ from knuth.core.messages import ImageRef, UserImageInput, ext_for_image_media_ty
 from knuth.core.types import ErrorInfo, RunStatus
 from knuth_llmd import InferenceConfig, InferenceRuntimeOptions
 
-from knuth_runtime.interrupts import InterruptController
+from knuth_runtime.interrupts import InterruptController, PauseController
 from knuth_runtime.invocation import RunInvocationMode, RuntimeInvocation
 from knuth_runtime.ledger import RESUMABLE_STATUSES, LedgerError
 from knuth_runtime.loop import run_agent_loop
@@ -60,6 +60,7 @@ class RunSession:
         self._task_group: anyio.abc.TaskGroup | None = None
         self._observation: LiveRuntimeObservation | None = None
         self._interrupts = InterruptController(run_id=run_id)
+        self._pauses = PauseController()
         self._done = anyio.Event()
         self._entered = False
         self._final_result: RunResult | None = None
@@ -100,6 +101,7 @@ class RunSession:
                 services=self._services,
                 observation=self._observation,
                 interrupts=self._interrupts,
+                pauses=self._pauses,
             )
             await invocation.emit(RunInvocationStartedDraft(mode=self._mode))
             await self._prepare_run(invocation)
@@ -134,6 +136,12 @@ class RunSession:
         exit (``__aexit__``) never forges an interrupt; only this call does.
         """
         return self._interrupts.interrupt(reason)
+
+    def request_pause(self, reason: str = "paused_by_user") -> bool:
+        """Stop scheduling at the next safe point without cancelling work."""
+        if self._done.is_set():
+            return False
+        return self._pauses.request(reason)
 
     async def add_listener(self, listener: RuntimeEventListener) -> ListenerHandle:
         if not self._entered or self._observation is None:

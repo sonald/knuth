@@ -15,6 +15,33 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+class PauseController:
+    """Invocation-scoped cooperative pause request.
+
+    Unlike interrupt, pause never wakes or cancels active work. The loop only
+    consumes this sticky request at a safe point before the next effect.
+    """
+
+    def __init__(self) -> None:
+        self._requested = False
+        self._reason: str | None = None
+
+    @property
+    def requested(self) -> bool:
+        return self._requested
+
+    @property
+    def reason(self) -> str | None:
+        return self._reason
+
+    def request(self, reason: str = "paused_by_user") -> bool:
+        if self._requested:
+            return False
+        self._requested = True
+        self._reason = reason
+        return True
+
+
 class InterruptController:
     """Owns one invocation's sticky :class:`InterruptSignal`.
 
