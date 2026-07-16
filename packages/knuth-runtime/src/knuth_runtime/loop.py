@@ -312,11 +312,11 @@ async def _run_step(
                     return RunStatus.INTERRUPTED
                 # Non-user abort: record it and pause for recovery rather than
                 # discarding the turn as a user interrupt.
-                await invocation.emit(
-                    ModelAbortedDraft(step_id=step_id, reason=event.reason)
-                )
-                await invocation.emit(
-                    RunPausedDraft(reason=f"model_aborted: {event.reason}")
+                await invocation.emit_many(
+                    [
+                        ModelAbortedDraft(step_id=step_id, reason=event.reason),
+                        RunPausedDraft(reason=f"model_aborted: {event.reason}"),
+                    ]
                 )
                 return RunStatus.PAUSED
             case InferenceGenerationCompleted():
@@ -325,8 +325,12 @@ async def _run_step(
                 usage = event.usage
 
     if stream_error is not None:
-        await invocation.emit(ModelFailedDraft(step_id=step_id, error=stream_error))
-        await invocation.emit(RunFailedDraft(error=stream_error))
+        await invocation.emit_many(
+            [
+                ModelFailedDraft(step_id=step_id, error=stream_error),
+                RunFailedDraft(error=stream_error),
+            ]
+        )
         return RunStatus.FAILED
 
     if assistant_message is None:
@@ -334,8 +338,12 @@ async def _run_step(
             code="missing_generation_end",
             message="inference stream ended without a generation completion",
         )
-        await invocation.emit(ModelFailedDraft(step_id=step_id, error=error))
-        await invocation.emit(RunFailedDraft(error=error))
+        await invocation.emit_many(
+            [
+                ModelFailedDraft(step_id=step_id, error=error),
+                RunFailedDraft(error=error),
+            ]
+        )
         return RunStatus.FAILED
 
     # Persist only the minimal facts: provider raw payloads stay out of the
@@ -350,52 +358,59 @@ async def _run_step(
         )
         for call in assistant_message.tool_calls
     ]
-    await invocation.emit(
-        ModelCompletedDraft(
-            step_id=step_id,
-            content=assistant_message.content,
-            tool_calls=tool_calls,
-            finish_reason=finish_reason,
-            usage=usage,
-        )
+    model_completed = ModelCompletedDraft(
+        step_id=step_id,
+        content=assistant_message.content,
+        tool_calls=tool_calls,
+        finish_reason=finish_reason,
+        usage=usage,
     )
 
     if tool_calls:
-        await invocation.emit(
-            ToolBatchPlannedDraft(
-                batch_id=f"batch_{uuid4().hex}",
-                step_id=step_id,
-                calls=[
-                    PlannedToolCall(
-                        tool_call_id=call.effective_id,
-                        index=call.index,
-                        name=call.name,
-                        args=call.arguments,
-                        args_hash=args_hash_for(call.arguments),
-                    )
-                    for call in tool_calls
-                ],
-            )
+        await invocation.emit_many(
+            [
+                model_completed,
+                ToolBatchPlannedDraft(
+                    batch_id=f"batch_{uuid4().hex}",
+                    step_id=step_id,
+                    calls=[
+                        PlannedToolCall(
+                            tool_call_id=call.effective_id,
+                            index=call.index,
+                            name=call.name,
+                            args=call.arguments,
+                            args_hash=args_hash_for(call.arguments),
+                        )
+                        for call in tool_calls
+                    ],
+                ),
+            ]
         )
         return None
 
     if assistant_message.content and assistant_message.content.strip():
-        await invocation.emit(
-            RunSucceededDraft(
-                answer=assistant_message.content,
-                turns=state.run.steps + 1,
-            )
+        await invocation.emit_many(
+            [
+                model_completed,
+                RunSucceededDraft(
+                    answer=assistant_message.content,
+                    turns=state.run.steps + 1,
+                ),
+            ]
         )
         await _run_after_turn_closed(invocation)
         return RunStatus.SUCCEEDED
 
     # Verification failure must carry feedback the model will see next turn;
     # the ledger rejects the event otherwise.
-    await invocation.emit(
-        VerificationFailedDraft(
-            reason="empty_final_answer",
-            feedback=EMPTY_ANSWER_FEEDBACK,
-        )
+    await invocation.emit_many(
+        [
+            model_completed,
+            VerificationFailedDraft(
+                reason="empty_final_answer",
+                feedback=EMPTY_ANSWER_FEEDBACK,
+            ),
+        ]
     )
     return None
 

@@ -7,7 +7,9 @@ from pathlib import Path
 import anyio
 
 from knuth.core.events import (
+    InferenceAborted,
     InferenceContentDelta,
+    InferenceFailed,
     InferenceGenerationCompleted,
     InferenceToolCallDelta,
     InferenceToolCallStarted,
@@ -54,7 +56,7 @@ from knuth.core.runtime_events import (
 )
 from knuth.core.skills import SkillSource
 from knuth.core.tools import ToolResult
-from knuth.core.types import RunStatus
+from knuth.core.types import ErrorInfo, RunStatus
 from knuth_llmd import InferenceConfig
 from knuth_runtime import (
     AgentRuntime,
@@ -1184,6 +1186,89 @@ class EventDrivenRuntimeTests(unittest.TestCase):
         self.assertEqual(continued_run.status, RunStatus.SUCCEEDED)
         self.assertIn(["run.created", "user.message"], batches)
         self.assertIn(["user.message", "run.resumed"], batches)
+
+    def test_model_outcomes_commit_with_their_state_transition(self) -> None:
+        class RecordingLedger(MemoryRunLedger):
+            def __init__(self) -> None:
+                super().__init__()
+                self.batches: list[list[str]] = []
+
+            async def apply_many(self, run_id, drafts):
+                batch = list(drafts)
+                self.batches.append([draft.type for draft in batch])
+                return await super().apply_many(run_id, batch)
+
+        class EventClient:
+            model = "event-client"
+
+            def __init__(self, event_type, **fields) -> None:
+                self.event_type = event_type
+                self.fields = fields
+
+            async def stream(self, messages, tools, config, runtime=None):
+                yield self.event_type(
+                    generation_id="g1",
+                    seq=1,
+                    run_id=config.run_id,
+                    **self.fields,
+                )
+
+        async def batches_for(client):
+            ledger = RecordingLedger()
+            runtime = build_memory_runtime(
+                inference_client=client,
+                inference_config=InferenceConfig(),
+                ledger=ledger,
+            )
+            await runtime.run_once("hello")
+            return ledger.batches
+
+        async def scenario():
+            clients = [
+                ScriptedInferenceClient(
+                    [InferenceMessage(role=InferenceRole.ASSISTANT, content="done")]
+                ),
+                ScriptedInferenceClient(
+                    [
+                        InferenceMessage(
+                            role=InferenceRole.ASSISTANT,
+                            tool_calls=[
+                                CoreToolCall(
+                                    tool_call_id="c1",
+                                    name="missing_tool",
+                                    arguments={},
+                                )
+                            ],
+                        ),
+                        InferenceMessage(role=InferenceRole.ASSISTANT, content="done"),
+                    ]
+                ),
+                ScriptedInferenceClient(
+                    [
+                        InferenceMessage(role=InferenceRole.ASSISTANT, content=""),
+                        InferenceMessage(role=InferenceRole.ASSISTANT, content="done"),
+                    ]
+                ),
+                EventClient(
+                    InferenceFailed,
+                    error=ErrorInfo(code="provider_error", message="failed"),
+                ),
+                EventClient(InferenceAborted, reason="provider_overloaded"),
+            ]
+            batches = []
+            for client in clients:
+                batches.extend(await batches_for(client))
+            return batches
+
+        batches = anyio.run(scenario)
+        for expected in (
+            ["model.completed", "run.succeeded"],
+            ["model.completed", "tool.batch_planned"],
+            ["model.completed", "verification.failed"],
+            ["model.failed", "run.failed"],
+            ["model.aborted", "run.paused"],
+        ):
+            self.assertIn(expected, batches)
 
     def test_user_image_is_stored_as_artifact_and_hydrated_for_model(self) -> None:
         async def scenario():
