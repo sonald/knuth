@@ -97,3 +97,7 @@ work，`/pause` 保留可恢复暂停语义。详见 ADR-013。
 - 多用户、多租户与远程 artifact backend。
 
 这些内容不是当前公共契约；出现真实需求时再单独设计。
+
+上述扩展能力的目标态讨论见
+[可扩展 Agent Runtime 详细方案](extensible-agent-runtime-design.md)。该文档是 Draft，不是
+当前实现说明或 Accepted ADR。
