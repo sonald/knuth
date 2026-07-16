@@ -104,7 +104,9 @@ TTY CLI 默认使用 `AsyncCLIWorkbench`。active invocation 期间的普通输�
 
 AG-UI 的 `threadId` 等于 `run_id`。`knuth-agui` 的 SSE 只是订阅；断开连接不会暂停或
 中断 live invocation。live manager 由 host/transport 持有，UI `/stop` 显式中断 active
-work，`/pause` 保留可恢复暂停语义。详见 ADR-013。
+work，`/pause` 保留可恢复暂停语义。请求级 client tools 按 run 完整 replace；active attach
+不修改 catalog，不同 run 互不共享。open batch 可继续解析模型轮次的 retained binding，run
+terminal 后释放。详见 ADR-013。
 
 ## 明确未实现
 

@@ -28,24 +28,34 @@ class AGUIClientToolProvider:
     """
 
     name = "agui-client"
+    retains_historical_bindings = True
 
     def __init__(self, manifests: list[ToolManifest] | None = None) -> None:
-        self._manifests: dict[str, ToolManifest] = {}
+        self._fixed_manifests: dict[str, ToolManifest] = {}
+        self._run_manifests: dict[str, dict[str, ToolManifest]] = {}
         self._lock = threading.RLock()
         self.register_many(manifests or [])
 
     @property
     def has_tools(self) -> bool:
         with self._lock:
-            return bool(self._manifests)
+            return bool(self._fixed_manifests or self._run_manifests)
 
     async def list_tools(self) -> list[ToolManifest]:
         with self._lock:
-            return list(self._manifests.values())
+            return list(self._fixed_manifests.values())
 
-    def binding_revision(self, _run_id: str, tool_name: str) -> str:
+    async def list_tools_for_run(self, run_id: str) -> list[ToolManifest]:
         with self._lock:
-            return _fingerprint(self._manifests[tool_name])
+            scoped = self._run_manifests.get(run_id, {})
+            return [*self._fixed_manifests.values(), *scoped.values()]
+
+    def binding_revision(self, run_id: str, tool_name: str) -> str:
+        with self._lock:
+            manifest = self._run_manifests.get(run_id, {}).get(tool_name)
+            if manifest is None:
+                manifest = self._fixed_manifests[tool_name]
+            return _fingerprint(manifest)
 
     async def call_tool(
         self, invocation: ToolInvocation, _ctx: ToolRuntimeContext
@@ -59,8 +69,24 @@ class AGUIClientToolProvider:
     async def awaits_external_result(self, _invocation: ToolInvocation) -> bool:
         return True
 
-    def register_agui_tools(self, tools: Any) -> None:
-        self.register_many(manifests_from_agui(tools))
+    def replace_agui_tools(self, run_id: str, tools: Any) -> None:
+        manifests = manifests_from_agui(tools)
+        scoped = {
+            manifest.name: manifest.model_copy(update={"provider": self.name})
+            for manifest in manifests
+        }
+        with self._lock:
+            conflicts = set(scoped) & set(self._fixed_manifests)
+            if conflicts:
+                raise ValueError(
+                    "client tool conflicts with fixed capability: "
+                    + ", ".join(sorted(conflicts))
+                )
+            self._run_manifests[run_id] = scoped
+
+    def release_run(self, run_id: str) -> None:
+        with self._lock:
+            self._run_manifests.pop(run_id, None)
 
     def register_many(self, manifests: list[ToolManifest]) -> None:
         with self._lock:
@@ -69,12 +95,12 @@ class AGUIClientToolProvider:
 
     def _register(self, manifest: ToolManifest) -> None:
         manifest = manifest.model_copy(update={"provider": self.name})
-        existing = self._manifests.get(manifest.name)
+        existing = self._fixed_manifests.get(manifest.name)
         if existing is not None and _fingerprint(existing) != _fingerprint(manifest):
             raise ValueError(
                 f"client tool already registered differently: {manifest.name}"
             )
-        self._manifests[manifest.name] = manifest
+        self._fixed_manifests[manifest.name] = manifest
 
 
 def create_agui_client_tool_provider() -> AGUIClientToolProvider:

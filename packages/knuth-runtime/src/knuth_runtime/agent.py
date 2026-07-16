@@ -416,6 +416,7 @@ class AgentRuntime:
             ]
         )
         await ledger.apply_many(run_id, drafts)
+        self._services.tool_broker.release_run_bindings(run_id)
         return RunStatus.CANCELLED
 
     async def runs(self, limit: int = 20) -> list[AgentRun]:

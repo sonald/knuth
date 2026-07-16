@@ -288,6 +288,13 @@ class RunSession:
                     error=error,
                 )
             )
+            if status in {
+                RunStatus.SUCCEEDED,
+                RunStatus.FAILED,
+                RunStatus.CANCELLED,
+                RunStatus.INTERRUPTED,
+            }:
+                self._services.tool_broker.release_run_bindings(invocation.run_id)
             if self._observation is not None:
                 await self._observation.aclose()
             self._done.set()

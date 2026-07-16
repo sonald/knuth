@@ -60,6 +60,10 @@ provider 缺失、digest 缺失或 provider/schema/revision 变化时，loop 写
 它在同一进程内稳定，但进程重启后必然变化，使旧 batch fail closed。这比猜测第三方实现兼容
 更安全；需要 crash-resume 的 provider 必须显式提供稳定 revision 合约。
 
+只有 provider 明确声明 `retains_historical_bindings` 时，registry 才会按 run/digest 保留旧
+binding。当前只有 external-result-only 的 AG-UI client provider 使用它；普通可执行 provider
+仍必须让当前 revision 与 planned digest 一致，不能借历史 cache 绕过实现变化检测。
+
 ## 后果
 
 - 模型所见 schema、proposal 校验和实际 executor 由同一 digest 绑定。

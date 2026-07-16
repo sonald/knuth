@@ -30,11 +30,12 @@ SSE 断开只取消订阅，不终止 live invocation。生命周期语义见
 [ADR-013](../../docs/decisions/ADR-013-agui-live-invocation-lifecycle.md)。
 
 `threadId` / `runId` 进入 durable state 前必须匹配 `run_[A-Za-z0-9_-]{1,80}`。
-AG-UI client tools 通过 host 注册的 `AGUIClientToolProvider` 进入 runtime registry。实时
+AG-UI client tools 通过 host 注册的 `AGUIClientToolProvider` 按 run 隔离；每次新 invocation
+用请求中的完整 `tools` 集合替换该 run 当前 catalog，附着 live stream 不修改 catalog。实时
 `knuth.tool_result_required` 只负责唤醒前端；刷新、切换会话或进程重启后以前述只读端点为准。
 
 ## 测试
 
 ```bash
-uv run python -m unittest tests.test_agui_spike tests.test_agui_live
+uv run python -m unittest tests.test_agui_client_tools tests.test_agui_spike tests.test_agui_live
 ```

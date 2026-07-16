@@ -51,6 +51,7 @@ class ToolRegistry:
         self._providers: dict[str, ToolProvider] = {}
         self._manifest_index: dict[str, tuple[ToolManifest, str]] = {}
         self._provider_nonces: dict[str, str] = {}
+        self._retained_bindings: dict[tuple[str, str], ToolBinding] = {}
         # Entry-point plugins execute third-party code in-process; they stay
         # off unless the host explicitly opted in (--enable-plugins).
         self._enable_entry_point_discovery = enable_entry_point_discovery
@@ -66,7 +67,7 @@ class ToolRegistry:
     async def snapshot(self, run_id: str) -> ToolCatalogSnapshot:
         if self._enable_entry_point_discovery and not self._entry_points_discovered:
             self._discover_entry_points()
-        self._manifest_index.clear()
+        manifest_index: dict[str, tuple[ToolManifest, str]] = {}
         bindings: list[ToolBinding] = []
         for provider_name, provider in self._providers.items():
             scoped_list = getattr(provider, "list_tools_for_run", None)
@@ -76,8 +77,8 @@ class ToolRegistry:
                 else await provider.list_tools()
             )
             for manifest in manifests:
-                if manifest.name in self._manifest_index:
-                    _, existing_provider = self._manifest_index[manifest.name]
+                if manifest.name in manifest_index:
+                    _, existing_provider = manifest_index[manifest.name]
                     raise ValueError(
                         "Tool name conflict: "
                         f"{manifest.name} from provider {provider_name} "
@@ -86,7 +87,7 @@ class ToolRegistry:
                 frozen_manifest = manifest.model_copy(
                     update={"provider": provider_name}
                 )
-                self._manifest_index[manifest.name] = (
+                manifest_index[manifest.name] = (
                     frozen_manifest,
                     provider_name,
                 )
@@ -104,19 +105,25 @@ class ToolRegistry:
                     raise ValueError(
                         f"Tool provider {provider_name} returned an invalid binding revision"
                     )
-                bindings.append(
-                    ToolBinding(
-                        manifest=frozen_manifest,
-                        provider=provider,
+                binding = ToolBinding(
+                    manifest=frozen_manifest,
+                    provider=provider,
+                    provider_identity=identity,
+                    provider_revision=revision,
+                    digest=_binding_digest(
+                        frozen_manifest,
                         provider_identity=identity,
                         provider_revision=revision,
-                        digest=_binding_digest(
-                            frozen_manifest,
-                            provider_identity=identity,
-                            provider_revision=revision,
-                        ),
-                    )
+                    ),
                 )
+                bindings.append(binding)
+                if getattr(provider, "retains_historical_bindings", False):
+                    self._retained_bindings[(run_id, binding.digest)] = binding
+        # Legacy registry getters expose only the last completed snapshot.
+        # Broker/runtime paths consume the returned value and never depend on
+        # this shared compatibility index, so concurrent run snapshots cannot
+        # contaminate one another while they are being assembled.
+        self._manifest_index = manifest_index
         return ToolCatalogSnapshot(bindings=tuple(bindings))
 
     async def refresh(self, run_id: str = "registry") -> None:
@@ -130,6 +137,25 @@ class ToolRegistry:
 
     def list_visible_manifests(self) -> list[ToolManifest]:
         return [item[0] for item in self._manifest_index.values()]
+
+    def retained_binding(
+        self, run_id: str, tool_name: str, digest: str
+    ) -> ToolBinding | None:
+        binding = self._retained_bindings.get((run_id, digest))
+        if binding is None or binding.manifest.name != tool_name:
+            return None
+        return binding
+
+    def release_run(self, run_id: str) -> None:
+        self._retained_bindings = {
+            key: binding
+            for key, binding in self._retained_bindings.items()
+            if key[0] != run_id
+        }
+        for provider in self._providers.values():
+            release = getattr(provider, "release_run", None)
+            if release is not None:
+                release(run_id)
 
     def _discover_entry_points(self, group: str = "knuth.tools") -> None:
         for entry_point in entry_points(group=group):

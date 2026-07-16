@@ -402,18 +402,22 @@ def create_app(
         prompt = _latest_user_prompt(messages)
         images = _extract_user_images(messages)  # may raise 400/413
         tools = body.get("tools") or []
-        if tools:
-            if client_tool_provider is None:
-                raise HTTPException(
-                    status_code=500,
-                    detail="AG-UI client tool provider is not configured",
-                )
-            try:
-                client_tool_provider.register_agui_tools(tools)
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         async def build_factory() -> Callable[[Any], RunSession]:
+            # This callback only runs while LiveRunManager holds its creation
+            # lock and has established that no invocation is live. A passive
+            # attach therefore cannot mutate the active turn's catalog.
+            if client_tool_provider is None:
+                if tools:
+                    raise HTTPException(
+                        status_code=500,
+                        detail="AG-UI client tool provider is not configured",
+                    )
+            else:
+                try:
+                    client_tool_provider.replace_agui_tools(thread_id, tools)
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
             return await _session_factory(
                 runtime, thread_id=thread_id, prompt=prompt, images=images
             )

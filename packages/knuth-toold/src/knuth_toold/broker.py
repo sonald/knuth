@@ -143,13 +143,35 @@ class ToolBroker:
         snapshot = await self.catalog_snapshot(invocation.run_id)
         try:
             binding = snapshot.get(invocation.tool_name)
-        except KeyError as exc:
+        except KeyError:
+            binding = None
+        if (
+            binding is not None
+            and invocation.binding_digest is not None
+            and binding.digest == invocation.binding_digest
+        ):
+            return binding
+        retained = (
+            self.registry.retained_binding(
+                invocation.run_id,
+                invocation.tool_name,
+                invocation.binding_digest,
+            )
+            if invocation.binding_digest is not None
+            else None
+        )
+        if retained is not None:
+            return retained
+        if binding is None:
             raise ToolBindingError(
                 "tool_binding_unavailable",
                 f"Tool binding is no longer available: {invocation.tool_name}",
-            ) from exc
+            )
         self._require_planned_binding(invocation, binding)
         return binding
+
+    def release_run_bindings(self, run_id: str) -> None:
+        self.registry.release_run(run_id)
 
     async def awaits_external_result(
         self, invocation: ToolInvocation, binding: ToolBinding

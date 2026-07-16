@@ -37,8 +37,15 @@ session 管理，而不把 HTTP/SSE 语义泄漏进 runtime。
 - approval 和 client-tool result 仍先落库解决控制点，再由前端打开/附着 `/agent` 流继续。
 - client-tool result 提交响应不确定时，前端先重查 pending request：仍存在则重试同一结果，
   已消失则直接继续 `/agent`，不能把传输失败伪造成工具失败。
-- AG-UI client tools 继续由 host 注册同一个 `AGUIClientToolProvider` 到 runtime registry；
-  transport 只登记请求中的 tool schema。
+- host 仍只注册一个 `AGUIClientToolProvider`，但 provider 内的请求级 manifest 以 `run_id`
+  隔离。一次新 invocation 的 `tools` 是该 run 下一模型请求的完整 capability 集合，不做全局
+  增量累积；空集合也会清除该 run 的当前可见 client tools。
+- client-tool replace 与 live-session 创建共用 live manager 的 creation lock。已有 live
+  invocation 的被动 attach 不执行 replace，不能改变 active model turn 的 catalog。
+- 已进入 open batch 的 client binding 由 registry 按 `(run_id, binding_digest)` 保留，即使下一
+  完整集合已替换它，仍可完成 external-result routing；terminal run 统一释放 retained binding
+  和 provider 的 run-scoped manifest。进程重启后由客户端重新声明相同 spec 才能重新解析，
+  否则 fail closed。
 
 ## 后果
 
@@ -47,6 +54,8 @@ session 管理，而不把 HTTP/SSE 语义泄漏进 runtime。
   假装重新附着。
 - `/stop`、`/pause`、SSE disconnect 三种行为具有不同且可测试的领域语义。
 - approval card 与 client-tool request 都能在切换会话或 sidecar 重启后从 durable state 恢复。
+- 两个并发 run 的 client capability 不会串线；一个 run 的 replace/terminal cleanup 不影响
+  另一个 run。
 - 不引入 daemon、跨进程 session manager 或新 durable session 实体；出现真实需求时再设计。
 
 ## 被拒绝的方案

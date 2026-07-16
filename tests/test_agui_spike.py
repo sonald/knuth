@@ -868,10 +868,11 @@ class AGUIM2Tests(unittest.TestCase):
             self.assertIn("localhost:3000", tool_messages[0]["content"])
 
         global_tools = anyio.run(runtime.tools)
-        self.assertIn(
+        self.assertNotIn(
             "browser_context",
             [name for tool in global_tools if (name := _tool_name(tool)) is not None],
         )
+        self.assertFalse(client_tool_provider.has_tools)
         events = anyio.run(runtime.events, run_id)
         self.assertEqual(
             len(
