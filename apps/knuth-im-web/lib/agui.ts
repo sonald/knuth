@@ -83,6 +83,11 @@ export type WireMessage = {
   }>;
 };
 
+export type ThreadHistory = {
+  messages: WireMessage[];
+  lastSeq: number;
+};
+
 // AG-UI multimodal content parts. Matches the ag-ui-protocol InputContent
 // union: a user message's ``content`` is either a plain string or a list of
 // these parts. Images use a ``data`` source (inline base64) for input and a
@@ -137,7 +142,7 @@ export async function fetchThreads(endpoint: AgentEndpoint): Promise<ThreadSumma
 export async function fetchHistory(
   endpoint: AgentEndpoint,
   threadId: string,
-): Promise<WireMessage[]> {
+): Promise<ThreadHistory> {
   const connection = normalizeEndpoint(endpoint);
   const response = await fetch(`${connection.baseUrl}/threads/${threadId}/history`, {
     cache: "no-store",
@@ -146,8 +151,14 @@ export async function fetchHistory(
   if (!response.ok) {
     throw new Error(await response.text());
   }
-  const data = (await response.json()) as { messages?: WireMessage[] };
-  return data.messages ?? [];
+  const data = (await response.json()) as {
+    messages?: WireMessage[];
+    lastSeq?: number;
+  };
+  return {
+    messages: data.messages ?? [],
+    lastSeq: data.lastSeq ?? 0,
+  };
 }
 
 export async function fetchPendingApprovals(
@@ -249,10 +260,12 @@ export async function streamAgent(
     threadId?: string;
     messages: WireMessage[];
     tools?: ClientToolSpec[];
+    mode?: "invoke" | "attach";
+    afterSeq?: number;
   },
   onEvent: (event: AGUIEvent) => void,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<{ reconnectAfterSeq?: number }> {
   const connection = normalizeEndpoint(endpoint);
   const threadId = input.threadId ?? "";
   const agent = new HttpAgent({
@@ -266,12 +279,28 @@ export async function streamAgent(
     tools: input.tools ?? [],
     context: [],
     state: {},
-    forwardedProps: {},
+    forwardedProps: {
+      knuthMode: input.mode ?? "invoke",
+      ...(input.afterSeq == null ? {} : { afterSeq: input.afterSeq }),
+    },
   } as RunAgentInput;
 
+  let reconnectAfterSeq: number | undefined;
   await new Promise<void>((resolve, reject) => {
     const subscription = agent.run(runInput).subscribe({
-      next: (event: BaseEvent) => onEvent(event as AGUIEvent),
+      next: (event: BaseEvent) => {
+        const agEvent = event as AGUIEvent;
+        if (
+          agEvent.type === "CUSTOM" &&
+          agEvent.name === "knuth.subscription_overflow"
+        ) {
+          const value = agEvent.value as { afterSeq?: unknown } | undefined;
+          if (typeof value?.afterSeq === "number") {
+            reconnectAfterSeq = value.afterSeq;
+          }
+        }
+        onEvent(agEvent);
+      },
       error: reject,
       complete: resolve,
     });
@@ -285,4 +314,5 @@ export async function streamAgent(
       { once: true },
     );
   });
+  return { reconnectAfterSeq };
 }

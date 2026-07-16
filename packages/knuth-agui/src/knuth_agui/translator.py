@@ -29,6 +29,7 @@ from uuid import uuid4
 from knuth.core.events import (
     ApprovalRequested,
     ModelContentDelta,
+    ModelCompleted,
     ModelReasoningCompleted,
     ModelReasoningDelta,
     RuntimeEvent,
@@ -55,6 +56,7 @@ class AGUITranslator:
             "run.invocation.started": self._on_run_started,
             "run.invocation.ended": self._on_run_ended,
             "model.content.delta": self._on_content_delta,
+            "model.completed": self._on_model_completed,
             "model.reasoning.delta": self._on_reasoning_delta,
             "model.reasoning.completed": self._on_reasoning_completed,
             "tool.batch_planned": self._on_batch_planned,
@@ -117,6 +119,21 @@ class AGUITranslator:
         self, _event: ModelReasoningCompleted
     ) -> list[ag.AGUIEvent]:
         return self._close_thinking()
+
+    def _on_model_completed(self, event: ModelCompleted) -> list[ag.AGUIEvent]:
+        """Close streamed text, or synthesize it from the canonical outcome.
+
+        Most providers emit content deltas first. A provider that only returns
+        a final message — or a cursor reconnect that intentionally discarded
+        stale deltas — still converges from the durable ``model.completed``.
+        """
+        out = self._close_thinking()
+        if self._text_message_id is None and event.content:
+            out += self._open_text()
+            assert self._text_message_id is not None
+            out.append(ag.text_message_content(self._text_message_id, event.content))
+        out += self._close_text()
+        return out
 
     def _on_batch_planned(self, event: ToolBatchPlanned) -> list[ag.AGUIEvent]:
         out = self._close_open()

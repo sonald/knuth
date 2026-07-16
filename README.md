@@ -217,6 +217,10 @@ CLI / IM 默认会注册这些工具：
 
 `knuth-agui` 是协议适配层。它接收一个已经构造好的 `AgentRuntime`，把 runtime events 翻译成 AG-UI 事件，通过 FastAPI / SSE 给前端使用。它不负责选模型、选工具或写 prompt。
 
+history 与 live tail 使用同一个固定-watermark cursor feed：先 attach，再分页 replay，最后去重
+tail。浏览器 subscriber 非阻塞；队列溢出只重连该连接，不拖慢 agent。IM 切回正在运行的
+会话时使用 observation-only attach，不会误 resume 或改变当前工具目录。
+
 `knuth-im` 是一个现成 host，可以直接启动：
 
 ```bash

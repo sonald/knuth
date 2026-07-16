@@ -8,16 +8,19 @@
 ```text
 AgentRuntime
   -> RuntimeEventListener
-  -> AGUITranslator
+  -> 非阻塞 live fan-out
+  -> durable cursor replay + live tail
+  -> AGUITranslator / canonical snapshot
   -> ag-ui-protocol EventEncoder
   -> FastAPI StreamingResponse
 ```
 
 ## 端点
 
-- `POST /agent`：AG-UI SSE；`threadId == run_id`
+- `POST /agent`：AG-UI SSE；`threadId == run_id`。`forwardedProps.knuthMode` 为
+  `invoke` 或 `attach`，`afterSeq` 是已投影的 durable cursor
 - `GET /threads`：列出 runs
-- `GET /threads/{threadId}/history`：从 ledger 重建消息快照
+- `GET /threads/{threadId}/history`：从固定 durable watermark 重建消息快照，并返回 `lastSeq`
 - `GET /threads/{threadId}/messages`：history 别名
 - `GET /threads/{threadId}/approvals`：待审批项
 - `GET /threads/{threadId}/tool-requests`：从 ledger 恢复待完成的 client-tool 请求
@@ -25,9 +28,17 @@ AgentRuntime
 - `POST /pause`：请求 live invocation 在下一安全点进入可恢复暂停
 - `POST /approve`：幂等解决审批；冲突决定返回 409，调用方随后打开/附着 `/agent`
 - `POST /tool_result`：幂等记录 client-tool result；冲突 payload 返回 409，调用方随后继续 `/agent`
+- `GET /threads/{threadId}/events`：分页读取 raw durable events，返回 `hasMore/throughSeq`
+- `GET /threads/{threadId}/events/stream`：attach-first raw replay + live tail
 
 SSE 断开只取消订阅，不终止 live invocation。生命周期语义见
-[ADR-013](../../docs/decisions/ADR-013-agui-live-invocation-lifecycle.md)。
+[ADR-013](../../docs/decisions/ADR-013-agui-live-invocation-lifecycle.md)；cursor、反压与 attach
+语义见 [ADR-016](../../docs/decisions/ADR-016-durable-event-feed-and-live-reattach.md)。
+
+普通浏览器订阅不会反压 agent。subscriber 队列满时只关闭该连接，产品流发送
+`knuth.subscription_overflow {afterSeq}`，前端按 cursor 自动 attach；durable event 不丢，
+transient delta 仍是 best effort。`RUNNING` 且本进程没有 live session 时 attach 返回 409，
+不会在缺少 lease/fencing 时自动恢复。
 
 `threadId` / `runId` 进入 durable state 前必须匹配 `run_[A-Za-z0-9_-]{1,80}`。
 AG-UI client tools 通过 host 注册的 `AGUIClientToolProvider` 按 run 隔离；每次新 invocation

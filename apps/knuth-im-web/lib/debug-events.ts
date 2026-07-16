@@ -39,6 +39,12 @@ export type DebugStreamFrame =
       lastSeq: number;
       live: true;
     }
+  | {
+      phase: "control";
+      control: "live_complete";
+      lastSeq: number;
+      live: true;
+    }
   | { phase: "control"; control: "error"; message: string; code?: string };
 
 export type DebugEventsResponse = {

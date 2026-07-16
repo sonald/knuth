@@ -24,6 +24,7 @@ from knuth_llmd import InferenceConfig
 from knuth_runtime import MemoryRunLedger, build_memory_runtime
 from knuth_toold import AllowAllPolicy, ToolBroker, ToolManifest, ToolRegistry
 from knuth_agui.live import DuplicateActivePromptError, LiveRunManager
+from knuth_agui.feed import stream_event_feed
 
 
 class _WaitingModel:
@@ -194,6 +195,61 @@ def _factory(runtime, prompt, run_id):
 
 
 class LiveManagerTests(unittest.TestCase):
+    def test_running_run_can_detach_and_reattach_with_cursor_replay(self) -> None:
+        async def scenario():
+            runtime = _runtime(_WaitingModel())
+            manager = LiveRunManager(runtime, deadline_s=5.0)
+            async with anyio.create_task_group() as tg:
+                manager.bind(tg)
+                live, first = await manager.start_or_attach(
+                    "run_reattach",
+                    prompt="go",
+                    build_factory=_factory(runtime, "go", "run_reattach"),
+                )
+                await live.ready.wait()
+                live.fanout.remove(first)
+                await first.aclose()
+
+                attached = manager.attach_if_live("run_reattach")
+                self.assertIsNotNone(attached)
+                same_live, subscriber = attached
+                frames = []
+
+                async def consume():
+                    async for frame in stream_event_feed(
+                        runtime,
+                        "run_reattach",
+                        attached=(same_live.fanout, subscriber),
+                    ):
+                        frames.append(frame)
+
+                tg.start_soon(consume)
+                await anyio.sleep(0)
+                await manager.interrupt("run_reattach")
+                await live.finished.wait()
+                with anyio.fail_after(2.0):
+                    while not any(
+                        frame.control == "live_complete" for frame in frames
+                    ):
+                        await anyio.sleep(0.01)
+                tg.cancel_scope.cancel()
+            return frames
+
+        frames = anyio.run(scenario)
+        replay_types = [
+            frame.event.type
+            for frame in frames
+            if frame.phase == "replay" and frame.event is not None
+        ]
+        live_types = [
+            frame.event.type
+            for frame in frames
+            if frame.phase == "live" and frame.event is not None
+        ]
+        self.assertIn("run.created", replay_types)
+        self.assertIn("user.message", replay_types)
+        self.assertIn("run.invocation.ended", live_types)
+
     def test_slow_subscriber_does_not_backpressure_agent_loop(self) -> None:
         async def scenario():
             runtime = _runtime(_BurstModel())

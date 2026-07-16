@@ -477,8 +477,12 @@ class AgentRuntime:
         store = self._services.artifact_store
         return await store.read_bytes_with_meta(run_id, artifact_id)
 
-    async def messages(self, run_id: str) -> list[InferenceMessage]:
-        events = await self._services.ledger.list_events(run_id)
+    async def messages(
+        self, run_id: str, *, through_seq: int | None = None
+    ) -> list[InferenceMessage]:
+        events = await self._services.ledger.list_events(
+            run_id, through_seq=through_seq
+        )
         return await raw_ledger_messages_from_events(events)
 
     async def model_context_messages(self, run_id: str) -> list[InferenceMessage]:

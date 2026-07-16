@@ -75,7 +75,10 @@
 | `ArtifactStore` | 保留为独立于 ledger 的大对象存储 |
 | `SkillManager` / skill tool | 动态 skills 主体已经存在，不重建插件系统 |
 
-### 2.2 当前主要问题
+### 2.2 设计启动时的主要问题
+
+下表是方案立项时的基线；Phase 1～3 已解决的条目以对应 Accepted ADR 和当前实现为准，
+不是仍然存在的缺陷清单。
 
 | 优先级 | 问题 | 当前位置 | 后果 |
 |---|---|---|---|
@@ -991,7 +994,7 @@ ledger 实现、middleware patch、projection writer、interrupt controller 等�
 |---|---|---|
 | ADR-002 强类型事件 | 保持 | core durable vocabulary 继续 closed，transient/durable 分离 |
 | ADR-003 SystemPreamble | 保持 | preamble 每轮重算，只承诺 semantic resume |
-| ADR-004 RuntimeControl | 部分保持、部分拟修订 | 保持显式 control 和 observation-only；普通 UI listener 默认 BLOCK 需要修订 |
+| ADR-004 RuntimeControl | 已由 ADR-016 细化 | 保持显式 control 和 observation-only；普通 UI delivery 使用非阻塞 fan-out |
 | ADR-005 工具路径策略 | 安全边界拟升级 | host/trusted policy 不再信任 provider 自报风险 |
 | ADR-007 interrupt/reentry | 保持并细化 | pause safe point、crash recovery 与未来 lease 明确分开 |
 | ADR-008 observation condensation | 保持 | cache/workflow 不改变 tool-owned observation 责任 |
@@ -999,16 +1002,16 @@ ledger 实现、middleware patch、projection writer、interrupt controller 等�
 | ADR-010 Middleware | 保持 | 外部模型可见上下文继续通过 durable patch 写入 |
 | ADR-011 Projection checkpoint | 保持 | checkpoint 仍只是读取缓存，不是 run snapshot |
 | ADR-012 Async CLI | 基本无关 | CLI 作为 host 使用新的 control/feed API |
-| ADR-013 AG-UI lifecycle | 部分保持、部分拟修订 | 保持 SSE 只订阅；client tools 改为 run-scoped，产品流补 replay+tail |
+| ADR-013 AG-UI lifecycle | 已由 ADR-014、ADR-016 细化 | 保持 SSE 只订阅；client tools run-scoped；产品流已有 replay+tail |
 | ADR-014 工具 binding 冻结 | 保持 | model request、planned call、proposal 与执行使用同一 binding digest |
 | ADR-015 宿主工具策略 | 保持 | trusted policy、Auto Mode、hard-deny recheck 与 approval actor 已落地 |
+| ADR-016 Durable event feed | 保持 | 固定 watermark、非阻塞 subscriber、显式 attach 与 cursor reconnect 已落地 |
 
 实施以下变化前应分别新增或修订 ADR：
 
-1. durable cursor feed 与非阻塞 UI fanout；
-2. child run provenance 与 background supervisor；
-3. durable script workflow/journal；
-4. lease/fencing。
+1. child run provenance 与 background supervisor；
+2. durable script workflow/journal；
+3. lease/fencing。
 
 ## 19. 分阶段实施
 
@@ -1047,6 +1050,8 @@ ledger 实现、middleware patch、projection writer、interrupt controller 等�
 完成条件：动态更新或同名 provider 不能改变已计划 batch 的执行实现或权限。
 
 ### Phase 3：观察与重连
+
+当前状态：已实现（ADR-016）。
 
 范围：
 

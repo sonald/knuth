@@ -66,6 +66,11 @@ Web、CLI 与 runtime 取消分别写入 `web:user`、`cli:user`、`runtime:canc
 `RunLedger` 是持久状态的唯一写入口。工具批次、中断收口等多事件语义必须使用单事务
 写入，避免恢复时看到半套事实。
 
+公共 durable feed 使用 `EventPage(events, last_seq, has_more, through_seq)`。第一次查询捕获
+run 当前 `last_seq` 作为固定 watermark，后续分页只读取该 watermark 内的事件，因此活跃
+run 持续 append 时历史读取仍有界结束。产品流与 debug 流都先 attach live subscriber，再按
+该 cursor replay，最后去重并 tail；不承诺 transient token/reasoning delta replay。
+
 模型消息由 durable events 重建为 `MessageTape`。`MessageProjectionCheckpoint` 是读取
 缓存，不改变语义；损坏或缺失时回退到完整 fold。
 
@@ -124,9 +129,12 @@ AG-UI 的 `threadId` 等于 `run_id`。`knuth-agui` 的 SSE 只是订阅；断�
 work，`/pause` 保留可恢复暂停语义。请求级 client tools 按 run 完整 replace；active attach
 不修改 catalog，不同 run 互不共享。open batch 可继续解析模型轮次的 retained binding，run
 terminal 后释放。详见 ADR-013。
-AG-UI subscriber 在 live invocation 结束时只关闭 producer，让 SSE 先排空已经缓冲的 durable
-approval/control 事件，再由连接所有者关闭 receive 端，避免普通等待边界被误报为
-`ClosedResourceError`。
+AG-UI 的 invoke 与 attach 是显式不同意图。attach 只观察，不 resume、不替换 client tools；
+`RUNNING` 但本进程无 live session 时返回冲突，不自动接管。每个 UI subscriber 使用 bounded
+queue 和非阻塞投递；溢出只关闭该订阅，并携带最后 durable cursor 让前端重连。invocation
+结束时只关闭 producer，让 SSE 排空已缓冲的 approval/control event，再由连接所有者关闭
+receive 端。history 响应携带与消息快照一致的 `lastSeq`，IM 切回 RUNNING thread 后自动从该
+cursor reattach。详见 ADR-016。
 
 ## 明确未实现
 

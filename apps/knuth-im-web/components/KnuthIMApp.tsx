@@ -618,6 +618,8 @@ export function KnuthIMApp() {
   const [settingsMessage, setSettingsMessage] = useState<string>();
 
   const abortRef = useRef<AbortController | null>(null);
+  const streamGenerationRef = useRef(0);
+  const threadSelectionRef = useRef(0);
   const thinkingIdRef = useRef<string | null>(null);
   const submittedClientToolsRef = useRef<Set<string>>(new Set());
   const processingClientToolsRef = useRef(false);
@@ -1260,27 +1262,56 @@ export function KnuthIMApp() {
   );
 
   const runStream = useCallback(
-    async (payload: { threadId?: string; messages: WireMessage[] }) => {
+    async (payload: {
+      threadId?: string;
+      messages: WireMessage[];
+      mode?: "invoke" | "attach";
+      afterSeq?: number;
+    }) => {
       abortRef.current?.abort();
       const controller = new AbortController();
+      const generation = ++streamGenerationRef.current;
       abortRef.current = controller;
       setRunning(true);
       setError(undefined);
       try {
-        await streamAgent(
-          agentConnection,
-          { ...payload, tools: CLIENT_TOOLS },
-          applyEvent,
-          controller.signal,
-        );
+        let nextMode = payload.mode ?? "invoke";
+        let nextAfterSeq = payload.afterSeq;
+        for (;;) {
+          const result = await streamAgent(
+            agentConnection,
+            {
+              ...payload,
+              mode: nextMode,
+              afterSeq: nextAfterSeq,
+              tools: CLIENT_TOOLS,
+            },
+            (event) => {
+              if (streamGenerationRef.current === generation) {
+                applyEvent(event);
+              }
+            },
+            controller.signal,
+          );
+          if (result.reconnectAfterSeq == null || controller.signal.aborted) {
+            break;
+          }
+          nextMode = "attach";
+          nextAfterSeq = result.reconnectAfterSeq;
+        }
       } catch (err) {
-        if (!(err instanceof DOMException && err.name === "AbortError")) {
+        if (
+          streamGenerationRef.current === generation &&
+          !(err instanceof DOMException && err.name === "AbortError")
+        ) {
           setError(String(err));
         }
       } finally {
-        setRunning(false);
-        abortRef.current = null;
-        void refresh();
+        if (streamGenerationRef.current === generation) {
+          setRunning(false);
+          abortRef.current = null;
+          void refresh();
+        }
       }
     },
     [agentConnection, applyEvent, refresh],
@@ -1551,8 +1582,11 @@ export function KnuthIMApp() {
   };
 
   const selectThread = async (threadId: string) => {
+    const selection = ++threadSelectionRef.current;
+    streamGenerationRef.current += 1;
     const thread = threads.find((item) => item.threadId === threadId);
     abortRef.current?.abort();
+    abortRef.current = null;
     setRunning(false);
     setActiveThreadId(threadId);
     setApprovals([]);
@@ -1566,6 +1600,9 @@ export function KnuthIMApp() {
         fetchPendingApprovals(agentConnection, threadId),
         fetchPendingToolRequests(agentConnection, threadId),
       ]);
+      if (threadSelectionRef.current !== selection) {
+        return;
+      }
       const approvalViews = pendingApprovals.map(approvalToView);
       setApprovals(approvalViews);
       for (const request of pendingToolRequests) {
@@ -1575,7 +1612,7 @@ export function KnuthIMApp() {
       setTimelineItems(
         appendClientToolItems(
           appendApprovalItems(
-            historyToTimeline(history, agentConnection.baseUrl),
+            historyToTimeline(history.messages, agentConnection.baseUrl),
             approvalViews,
           ),
           pendingToolRequests,
@@ -1586,14 +1623,26 @@ export function KnuthIMApp() {
         pendingToolRequests.length === 0
       ) {
         await runStream({ threadId, messages: [] });
+      } else if (thread?.status === "running") {
+        await runStream({
+          threadId,
+          messages: [],
+          mode: "attach",
+          afterSeq: history.lastSeq,
+        });
       }
     } catch (err) {
-      setError(String(err));
+      if (threadSelectionRef.current === selection) {
+        setError(String(err));
+      }
     }
   };
 
   const newThread = () => {
+    threadSelectionRef.current += 1;
+    streamGenerationRef.current += 1;
     abortRef.current?.abort();
+    abortRef.current = null;
     setRunning(false);
     setActiveThreadId(undefined);
     setTimelineItems([]);
@@ -1612,12 +1661,14 @@ export function KnuthIMApp() {
       setRunning(false);
       return;
     }
+    streamGenerationRef.current += 1;
     try {
       await stopRun(agentConnection, activeThreadId);
     } catch (err) {
       setError(String(err));
     }
     abortRef.current?.abort();
+    abortRef.current = null;
     setRunning(false);
     void refresh();
   };

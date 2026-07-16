@@ -6,8 +6,9 @@ the request task and needs to *pull* events to yield them down the SSE wire.
 This listener is the seam between those two tasks: ``handle_event`` pushes onto
 an in-memory stream, and the endpoint iterates :pyattr:`stream`.
 
-Backpressure: ``overflow_policy = BLOCK`` means a slow or stalled client slows
-the run rather than silently dropping events — correct for a faithful event log.
+This legacy one-connection bridge is best-effort. Its runtime-facing queue uses
+``DROP_NEWEST`` so a stalled HTTP consumer cannot slow the agent; callers that
+need lossless durable delivery must reconnect through the cursor feed.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ class SSEBridgeListener:
     interest = RuntimeEventInterest.all()
     required = False
     buffer_size = 512
-    overflow_policy = RuntimeEventOverflowPolicy.BLOCK
+    overflow_policy = RuntimeEventOverflowPolicy.DROP_NEWEST
 
     def __init__(self, buffer: int = 512) -> None:
         self._send, self._receive = anyio.create_memory_object_stream[RuntimeEvent](

@@ -25,17 +25,15 @@ from knuth.core.types import RunStatus
 from knuth_runtime import AgentRuntime, LedgerError
 from knuth_runtime.session import RunSession
 
+from knuth_agui.agent_stream import stream_agui_event_feed
 from knuth_agui.client_tools import AGUIClientToolProvider
 from knuth_agui.debug_routes import register_debug_routes
 from knuth_agui.events import (
     AGUIEvent,
     content_type,
-    encode_sse,
     messages_snapshot,
-    run_error,
 )
 from knuth_agui.live import DuplicateActivePromptError, LiveRunManager
-from knuth_agui.translator import AGUITranslator
 
 _CANONICAL_RUN_ID = re.compile(r"^run_[A-Za-z0-9_-]{1,80}$")
 # RUNNING is deliberately excluded: a live RUNNING run is attached through the
@@ -64,6 +62,24 @@ def _event_payload(event: AGUIEvent) -> dict[str, Any]:
 
 def _field(body: dict[str, Any], camel: str, snake: str) -> Any:
     return body.get(camel, body.get(snake))
+
+
+def _forwarded_props(body: dict[str, Any]) -> dict[str, Any]:
+    value = _field(body, "forwardedProps", "forwarded_props") or {}
+    if not isinstance(value, dict):
+        raise HTTPException(status_code=400, detail="forwardedProps must be an object")
+    return value
+
+
+def _optional_after_seq(props: dict[str, Any]) -> int | None:
+    value = props.get("afterSeq", props.get("after_seq"))
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise HTTPException(
+            status_code=400, detail="forwardedProps.afterSeq must be non-negative"
+        )
+    return value
 
 
 def _canonical_thread_id(body: dict[str, Any]) -> str:
@@ -402,6 +418,57 @@ def create_app(
         prompt = _latest_user_prompt(messages)
         images = _extract_user_images(messages)  # may raise 400/413
         tools = body.get("tools") or []
+        forwarded_props = _forwarded_props(body)
+        stream_mode = forwarded_props.get("knuthMode", "invoke")
+        if stream_mode not in {"invoke", "attach"}:
+            raise HTTPException(
+                status_code=400,
+                detail="forwardedProps.knuthMode must be invoke or attach",
+            )
+        requested_after_seq = _optional_after_seq(forwarded_props)
+
+        if stream_mode == "attach":
+            if prompt is not None or images:
+                raise HTTPException(
+                    status_code=400,
+                    detail="attach mode does not accept a user message",
+                )
+            status = await _existing_status(runtime, thread_id)
+            if status is None:
+                raise HTTPException(status_code=404, detail="thread not found")
+            attached = manager.attach_if_live(thread_id)
+            if status == RunStatus.RUNNING and attached is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"run {thread_id} is running but has no live session in"
+                        " this process"
+                    ),
+                )
+            live = subscriber = None
+            if attached is not None:
+                live, subscriber = attached
+            return StreamingResponse(
+                stream_agui_event_feed(
+                    runtime,
+                    thread_id,
+                    live=live,
+                    subscriber=subscriber,
+                    observe_only=True,
+                    after_seq=requested_after_seq or 0,
+                ),
+                media_type=content_type(),
+            )
+
+        if requested_after_seq is None:
+            try:
+                state = await runtime.run_state(thread_id)
+            except KeyError:
+                after_seq = 0
+            else:
+                after_seq = state.run.last_seq
+        else:
+            after_seq = requested_after_seq
 
         async def build_factory() -> Callable[[Any], RunSession]:
             # This callback only runs while LiveRunManager holds its creation
@@ -435,22 +502,17 @@ def create_app(
                 ),
             ) from exc
 
-        async def event_stream() -> AsyncIterator[str]:
-            translator = AGUITranslator(thread_id, live.run_id)
-            try:
-                async for event in subscriber.stream:
-                    for ag_event in translator.translate(event):
-                        yield encode_sse(ag_event)
-                    if event.type == "run.invocation.ended":
-                        break
-            except Exception as exc:
-                yield encode_sse(run_error(str(exc), code=exc.__class__.__name__))
-            finally:
-                # Passive disconnect only unsubscribes; the run keeps going.
-                live.fanout.remove(subscriber)
-                await subscriber.aclose()
-
-        return StreamingResponse(event_stream(), media_type=content_type())
+        return StreamingResponse(
+            stream_agui_event_feed(
+                runtime,
+                thread_id,
+                live=live,
+                subscriber=subscriber,
+                observe_only=False,
+                after_seq=after_seq,
+            ),
+            media_type=content_type(),
+        )
 
     @app.get("/threads")
     async def threads(limit: int = 20) -> dict[str, list[dict[str, Any]]]:
@@ -475,10 +537,15 @@ def create_app(
     async def history(thread_id: str) -> dict[str, Any]:
         _canonical_thread_id({"threadId": thread_id})
         try:
-            messages = await runtime.messages(thread_id)
+            state = await runtime.run_state(thread_id)
+            messages = await runtime.messages(
+                thread_id, through_seq=state.run.last_seq
+            )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="thread not found") from exc
-        return _event_payload(messages_snapshot(messages, thread_id))
+        payload = _event_payload(messages_snapshot(messages, thread_id))
+        payload["lastSeq"] = state.run.last_seq
+        return payload
 
     @app.get("/threads/{thread_id}/messages")
     async def messages(thread_id: str) -> dict[str, Any]:

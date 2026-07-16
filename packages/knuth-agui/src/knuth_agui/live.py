@@ -36,25 +36,28 @@ class _Subscriber:
     """One SSE connection's pull stream, fed by the run's fanout."""
 
     def __init__(self, buffer: int = 512) -> None:
-        self._send, self._receive = anyio.create_memory_object_stream[RuntimeEvent](
-            buffer
-        )
+        self._send, self._receive = anyio.create_memory_object_stream[
+            tuple[int, RuntimeEvent]
+        ](buffer)
         self._close_reason: str | None = None
+        self._last_enqueued = 0
 
     def push_nowait(self, event: RuntimeEvent) -> bool:
         """Best-effort delivery; a slow browser never backpressures the run."""
+        ordinal = self._last_enqueued + 1
         try:
-            self._send.send_nowait(event)
+            self._send.send_nowait((ordinal, event))
         except anyio.WouldBlock:
             self.close("overflow")
             return False
         except (anyio.BrokenResourceError, anyio.ClosedResourceError):
             self.close("disconnected")
             return False
+        self._last_enqueued = ordinal
         return True
 
     @property
-    def stream(self) -> anyio.abc.ObjectReceiveStream[RuntimeEvent]:
+    def stream(self) -> anyio.abc.ObjectReceiveStream[tuple[int, RuntimeEvent]]:
         return self._receive
 
     async def aclose(self) -> None:
@@ -77,6 +80,10 @@ class _Subscriber:
     @property
     def close_reason(self) -> str | None:
         return self._close_reason
+
+    @property
+    def last_enqueued(self) -> int:
+        return self._last_enqueued
 
 
 class _Fanout:
@@ -114,7 +121,9 @@ class LiveRun:
     session: RunSession
     fanout: _Fanout
     finished: anyio.Event = field(default_factory=anyio.Event)
+    ready: anyio.Event = field(default_factory=anyio.Event)
     scope: anyio.CancelScope | None = None
+    startup_error: BaseException | None = None
 
 
 class LiveRunManager:
@@ -173,12 +182,15 @@ class LiveRunManager:
             with anyio.CancelScope() as scope:
                 live.scope = scope
                 async with live.session as session:
+                    live.ready.set()
                     await session.result()
-        except Exception:
+        except Exception as exc:
             # Driver-level failures are already reflected as durable run state;
             # subscribers see the error event sequence.
-            pass
+            if not live.ready.is_set():
+                live.startup_error = exc
         finally:
+            live.ready.set()
             forced = live.scope is not None and live.scope.cancel_called
             async with self._lock:
                 self._live.pop(live.run_id, None)

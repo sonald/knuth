@@ -17,9 +17,12 @@ class EventFeedFrame:
 
     phase: Literal["replay", "live", "control"]
     event: RuntimeEvent | None = None
-    control: Literal["replay_complete", "subscription_overflow"] | None = None
+    control: Literal[
+        "replay_complete", "subscription_overflow", "live_complete"
+    ] | None = None
     last_seq: int = 0
     live: bool = False
+    catchup: bool = False
 
 
 async def stream_event_feed(
@@ -29,6 +32,7 @@ async def stream_event_feed(
     attached: tuple[_Fanout, _Subscriber] | None,
     after_seq: int = 0,
     page_size: int = 200,
+    drop_catchup_transient: bool = False,
 ) -> AsyncIterator[EventFeedFrame]:
     """Replay a fixed watermark, de-duplicate the attached queue, then tail.
 
@@ -78,8 +82,12 @@ async def stream_event_feed(
         if subscriber is None:
             return
 
-        async for event in subscriber.stream:
+        replay_delivery_cut = subscriber.last_enqueued
+        async for ordinal, event in subscriber.stream:
             seq = getattr(event, "seq", None)
+            catchup = ordinal <= replay_delivery_cut
+            if catchup and seq is None and drop_catchup_transient:
+                continue
             if seq is not None:
                 if seq <= watermark:
                     continue
@@ -89,12 +97,20 @@ async def stream_event_feed(
                 event=event,
                 last_seq=cursor,
                 live=True,
+                catchup=catchup,
             )
 
         if subscriber.close_reason == "overflow":
             yield EventFeedFrame(
                 phase="control",
                 control="subscription_overflow",
+                last_seq=cursor,
+                live=True,
+            )
+        elif subscriber.close_reason == "run_finished":
+            yield EventFeedFrame(
+                phase="control",
+                control="live_complete",
                 last_seq=cursor,
                 live=True,
             )

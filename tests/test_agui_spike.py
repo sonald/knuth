@@ -495,6 +495,30 @@ class AGUIM2Tests(unittest.TestCase):
         self.assertIsNotNone(image_user[0].images[0].artifact_id)
         self.assertIsNone(image_user[0].images[0].data)
 
+    def test_canonical_model_completion_synthesizes_missing_text_deltas(self) -> None:
+        runtime = build_memory_runtime(
+            inference_client=_CapturingSpikeClient(),
+            inference_config=InferenceConfig(),
+            ledger=MemoryRunLedger(),
+            tool_broker=ToolBroker(create_default_registry(), PolicyEngine()),
+        )
+        app = create_app(runtime)
+        with TestClient(app) as client:
+            events = self._post_agent(
+                client,
+                {
+                    "threadId": "run_completed_only",
+                    "messages": [{"role": "user", "content": "hello"}],
+                },
+            )
+
+        contents = [
+            event.get("delta")
+            for event in events
+            if event["type"] == "TEXT_MESSAGE_CONTENT"
+        ]
+        self.assertEqual(contents, ["image acknowledged"])
+
     def test_agent_rejects_oversized_image(self) -> None:
         from knuth_agui.app import _MAX_IMAGE_BYTES
 
@@ -1122,9 +1146,46 @@ class AGUIM2Tests(unittest.TestCase):
                 self.assertEqual(history.status_code, 200)
                 snapshot = history.json()
                 self.assertEqual(snapshot["type"], "MESSAGES_SNAPSHOT")
+                self.assertGreater(snapshot["lastSeq"], 0)
                 contents = [message.get("content") for message in snapshot["messages"]]
                 self.assertIn("read the fact", contents)
                 self.assertIn("The file says hello.", contents)
+
+    def test_attach_mode_observes_without_starting_another_invocation(self) -> None:
+        model = _CapturingSpikeClient()
+        runtime = build_memory_runtime(
+            inference_client=model,
+            inference_config=InferenceConfig(),
+            ledger=MemoryRunLedger(),
+            tool_broker=ToolBroker(create_default_registry(), PolicyEngine()),
+        )
+        app = create_app(runtime)
+        run_id = "run_observe_only"
+        with TestClient(app) as client:
+            self._post_agent(
+                client,
+                {
+                    "threadId": run_id,
+                    "messages": [{"role": "user", "content": "hello"}],
+                },
+            )
+            history = client.get(f"/threads/{run_id}/history").json()
+            attached = self._post_agent(
+                client,
+                {
+                    "threadId": run_id,
+                    "messages": [],
+                    "forwardedProps": {
+                        "knuthMode": "attach",
+                        "afterSeq": history["lastSeq"],
+                    },
+                },
+            )
+
+        self.assertEqual(len(model.captured), 1)
+        self.assertEqual(attached[0]["type"], "RUN_STARTED")
+        self.assertIn("MESSAGES_SNAPSHOT", [event["type"] for event in attached])
+        self.assertEqual(attached[-1]["type"], "RUN_FINISHED")
 
     def test_invalid_thread_id_is_rejected_before_runtime_start(self) -> None:
         with tempfile.TemporaryDirectory() as workspace:
