@@ -1,12 +1,13 @@
 import contextlib
 import io
 import json
+import logging
 import os
 import tempfile
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import anyio
 import platformdirs
@@ -35,7 +36,7 @@ from knuth_cli.config import AgentConfig, default_config_path, load_config
 from knuth_cli.input import InputResult, PromptToolkitInput, StreamInput
 from knuth_cli.input_history import PromptHistory, resolve_project_key
 from knuth_cli.prompts import build_cli_system_sections
-from knuth_cli.runtime import build_runtime
+from knuth_cli.runtime import _configure_cli_telemetry, build_runtime
 from knuth_runtime import RunResult
 from knuth_runtime.context import RunContext
 
@@ -642,6 +643,46 @@ class CliTests(unittest.TestCase):
 
         self.assertEqual(exit_code, 0)
         self.assertIn("real-ish: hello", output.getvalue())
+        self.assertNotIn("run run-1 · succeeded", output.getvalue())
+
+    def test_cli_bounds_and_silences_best_effort_otel_export(self) -> None:
+        logger = Mock()
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("knuth_cli.runtime.logging.getLogger", return_value=logger),
+        ):
+            _configure_cli_telemetry({"callbacks": ["langfuse_otel"]})
+            self.assertEqual(os.environ["OTEL_EXPORTER_OTLP_TRACES_TIMEOUT"], "1")
+
+        filter_ = logger.addFilter.call_args.args[0]
+        exporter_failure = logging.LogRecord(
+            "opentelemetry.exporter.otlp.proto.http.trace_exporter",
+            logging.ERROR,
+            __file__,
+            1,
+            "Failed to export span batch due to timeout, max retries or shutdown.",
+            (),
+            None,
+        )
+        unrelated = logging.LogRecord(
+            exporter_failure.name,
+            logging.ERROR,
+            __file__,
+            1,
+            "unrelated exporter failure",
+            (),
+            None,
+        )
+        self.assertFalse(filter_.filter(exporter_failure))
+        self.assertTrue(filter_.filter(unrelated))
+
+        with patch.dict(
+            os.environ,
+            {"OTEL_EXPORTER_OTLP_TRACES_TIMEOUT": "7"},
+            clear=True,
+        ):
+            _configure_cli_telemetry({"callbacks": ["langfuse_otel"]})
+            self.assertEqual(os.environ["OTEL_EXPORTER_OTLP_TRACES_TIMEOUT"], "7")
 
     def test_interactive_run_loop_stays_in_cli_layer(self) -> None:
         output = io.StringIO()
@@ -822,7 +863,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(exit_code, 0)
         self.assertIn("real-ish: hello", output.getvalue())
         self.assertIn("real-ish: resumed", output.getvalue())
-        self.assertIn("run run-1 · succeeded", output.getvalue())
+        self.assertNotIn("run run-1 · succeeded", output.getvalue())
 
     def test_interactive_resume_slash_command_accepts_run_id(self) -> None:
         output = io.StringIO()
@@ -839,7 +880,7 @@ class CliTests(unittest.TestCase):
 
         self.assertEqual(exit_code, 0)
         self.assertIn("real-ish: resumed", output.getvalue())
-        self.assertIn("run run-2 · succeeded", output.getvalue())
+        self.assertNotIn("run run-2 · succeeded", output.getvalue())
 
     def test_interactive_resume_unknown_run_prints_error_and_continues(self) -> None:
         """`/resume <unknown>` must NOT crash the REPL — it must print a

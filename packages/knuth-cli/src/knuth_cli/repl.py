@@ -336,10 +336,10 @@ async def run_single(
         # Force-stopped before a clean outcome.
         return _EXIT_INTERRUPTED
     status = result.status
-    footer = f"run {run_id} · {status.value if status else 'unknown'}"
-    console.print(Text(footer, style="dim"))
     if status == RunStatus.SUCCEEDED:
         return 0
+    footer = f"run {run_id} · {status.value if status else 'unknown'}"
+    console.print(Text(footer, style="dim"))
     if status == RunStatus.INTERRUPTED:
         console.print(
             Text(
@@ -382,11 +382,11 @@ async def run_resume(runtime: AgentRuntime, console: Console, run_id: str) -> in
     if result is None:
         return 2
     status = result.status
+    if status == RunStatus.SUCCEEDED:
+        return 0
     console.print(
         Text(f"run {run_id} · {status.value if status else 'unknown'}", style="dim")
     )
-    if status == RunStatus.SUCCEEDED:
-        return 0
     if status in {
         RunStatus.INTERRUPTED,
         RunStatus.WAITING_APPROVAL,
@@ -702,12 +702,13 @@ async def _handle_slash(
             return session_run_id
         if result is not None:
             status = result.status
-            console.print(
-                Text(
-                    f"run {result.run_id} · {status.value if status else 'unknown'}",
-                    style="dim",
+            if status != RunStatus.SUCCEEDED:
+                console.print(
+                    Text(
+                        f"run {result.run_id} · {status.value if status else 'unknown'}",
+                        style="dim",
+                    )
                 )
-            )
             if status == RunStatus.INTERRUPTED:
                 console.print(
                     Text("Send a new message to continue this run.", style="dim")
