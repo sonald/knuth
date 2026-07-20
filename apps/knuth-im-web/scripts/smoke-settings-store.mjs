@@ -36,6 +36,19 @@ function assert(condition, message) {
   }
 }
 
+async function waitForUnavailable(baseUrl, timeoutMs = 5_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      await fetch(`${baseUrl}/healthz`);
+    } catch {
+      return true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return false;
+}
+
 try {
   const store = new SettingsStore({
     app: fakeApp(),
@@ -44,16 +57,19 @@ try {
   const before = store.publicSettings({}, { allowEnvFallback: false });
   assert(before.ready === false, "fresh store should not be ready");
   assert(before.missing.includes("apiKey"), "fresh store should require api key");
+  assert(before.permissionMode === "manual", "fresh store should default to manual approval");
 
   const saved = store.save({
     modelBaseUrl: "https://models.example.test/v1",
     model: "knuth-test-model",
     timeout: "42",
+    permissionMode: "auto",
     workspace,
     dbPath: path.join(userData, "knuth-im.db"),
     apiKey: "secret-test-key",
   });
   assert(saved.ready === true, "saved settings should be ready");
+  assert(saved.permissionMode === "auto", "saved settings should retain Auto Mode");
   assert(saved.hasApiKey === true, "saved settings should report an API key");
   assert(!("apiKey" in saved), "public settings must not include the API key");
   assert(store.readApiKey() === "secret-test-key", "stored API key should be readable by main");
@@ -113,6 +129,14 @@ try {
   }
   assert(rejectedInvalidUrl, "non-http model URLs should be rejected");
 
+  let rejectedInvalidPermissionMode = false;
+  try {
+    store.save({ permissionMode: "all" });
+  } catch {
+    rejectedInvalidPermissionMode = true;
+  }
+  assert(rejectedInvalidPermissionMode, "unknown permission modes should be rejected");
+
   const missingUserData = path.join(tempRoot, "missing-user-data");
   fs.mkdirSync(missingUserData, { recursive: true });
   const missingStore = new SettingsStore({
@@ -138,6 +162,7 @@ try {
   backendStore.save({
     modelBaseUrl: "http://127.0.0.1:9/v1",
     model: "knuth-test-model",
+    permissionMode: "auto",
     workspace,
     dbPath: path.join(backendUserData, "knuth-im.db"),
     apiKey: "backend-manager-smoke-key",
@@ -164,12 +189,30 @@ try {
       logger: { info() {}, warn() {} },
     });
     const readyState = await readyManager.start();
+    let restartedChild;
     try {
-      assert(readyState.status === "ready", `saved settings should start sidecar, got ${readyState.status}`);
+      assert(
+        readyState.status === "ready",
+        `saved settings should start sidecar, got ${readyState.status}: ${readyState.error ?? "unknown error"}`,
+      );
       assert(readyState.settings.hasApiKey === true, "ready state should report saved API key");
+      assert(readyState.settings.permissionMode === "auto", "ready state should report Auto Mode");
       assert(!("apiKey" in readyState.settings), "ready state public settings must not include API key");
+      const restartedState = await readyManager.restart();
+      restartedChild = readyManager.child;
+      assert(restartedState.status === "ready", "first restart should start a replacement sidecar");
+      assert(await waitForUnavailable(readyState.baseUrl), "first sidecar should stop after restart");
+      const finalState = await readyManager.restart();
+      assert(finalState.status === "ready", "second restart should start a replacement sidecar");
+      assert(
+        await waitForUnavailable(restartedState.baseUrl),
+        "replacement sidecar should stop on the next restart",
+      );
     } finally {
       readyManager.stop();
+      if (restartedChild && !restartedChild.killed) {
+        restartedChild.kill("SIGTERM");
+      }
       if (previousEnv.command === undefined) {
         delete process.env.KNUTH_IM_BACKEND_COMMAND;
       } else {

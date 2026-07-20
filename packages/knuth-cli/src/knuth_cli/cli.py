@@ -28,7 +28,7 @@ def _factory_kwargs(runtime_factory, args: argparse.Namespace) -> dict:
     params = inspect.signature(runtime_factory).parameters
     return {
         name: getattr(args, name)
-        for name in ("enable_plugins", "debug")
+        for name in ("enable_plugins", "debug", "permission_mode")
         if name in params and hasattr(args, name)
     }
 
@@ -228,6 +228,12 @@ async def async_main(
         dest="enable_plugins",
         help="Discover third-party tools via entry points. Runs plugin code"
         " in-process; enable only for plugins you trust.",
+    )
+    parser.add_argument(
+        "--permission-mode",
+        choices=("manual", "auto"),
+        default="manual",
+        help="Tool permission mode. Auto only approves file edits inside the cwd.",
     )
     subparsers = parser.add_subparsers(dest="command")
 

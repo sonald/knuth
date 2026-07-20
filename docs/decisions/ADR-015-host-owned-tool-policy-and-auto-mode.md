@@ -86,8 +86,10 @@ classifier 接收 `run_id`、冻结 binding、args 与当前组合 policy digest
 unknown binding 和 explicit ask 不进入 classifier。Auto Mode 不新增 `RunStatus`，也不产生伪造的人工 `approval.resolved`。项目 skill、
 workflow 或 UI 不能自行开启；宿主必须从用户级或 managed 配置构造并注入 policy。
 
-原 IM “Approve all”与 CLI `always` 自动点击路径删除。在产品暴露真正的 Auto Mode 设置前，
-界面只提供逐次人工批准与拒绝。
+原 IM “Approve all”与 CLI `always` 自动点击路径删除。IM 的用户级设置或 CLI 显式
+`--permission-mode auto` 可以开启真正的 Auto Mode；IM 使用已配置 workspace，CLI 使用当前
+工作目录。当前 classifier 只自动允许 workspace 内明确标记为 `auto_eligible` 的文件修改，
+其余调用仍提供逐次人工批准与拒绝。CLI 默认保持手动模式，且不从项目 `.env` 开启权限模式。
 
 ### 5. 审批 actor
 

@@ -117,6 +117,7 @@ class KnuthIMSidecarTests(unittest.TestCase):
                         "KNUTH_IM_PORT=8123",
                         "KNUTH_IM_AUTH_TOKEN=env-token",
                         "KNUTH_IM_NATIVE_APPROVAL_TOKEN=env-native-token",
+                        "KNUTH_IM_PERMISSION_MODE=auto",
                     ]
                 ),
                 encoding="utf-8",
@@ -135,6 +136,8 @@ class KnuthIMSidecarTests(unittest.TestCase):
                         "flag-token",
                         "--native-approval-token",
                         "flag-native-token",
+                        "--permission-mode",
+                        "auto",
                     ]
                 )
 
@@ -144,6 +147,16 @@ class KnuthIMSidecarTests(unittest.TestCase):
         self.assertEqual(config.workspace, workspace)
         self.assertEqual(config.auth_token, "flag-token")
         self.assertEqual(config.native_approval_token, "flag-native-token")
+        self.assertEqual(config.permission_mode, "auto")
+
+    def test_project_env_file_cannot_enable_auto_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            env_file = Path(temp_dir, "project.env")
+            env_file.write_text("KNUTH_IM_PERMISSION_MODE=auto\n", encoding="utf-8")
+            with patch.dict(os.environ, {}, clear=True):
+                config = parse_server_config(["--env-file", str(env_file)])
+
+        self.assertEqual(config.permission_mode, "manual")
 
 
 if __name__ == "__main__":

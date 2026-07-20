@@ -140,6 +140,7 @@ type ThreadGroup = {
 
 type SettingsDraft = {
   authMode: "api_key" | "chatgpt";
+  permissionMode: "manual" | "auto";
   modelBaseUrl: string;
   model: string;
   timeout: string;
@@ -157,6 +158,7 @@ const EXAMPLE_PROMPTS = [
 
 const EMPTY_SETTINGS_DRAFT: SettingsDraft = {
   authMode: "api_key",
+  permissionMode: "manual",
   modelBaseUrl: "",
   model: "",
   timeout: "60",
@@ -601,6 +603,7 @@ function threadTitle(thread: ThreadSummary | undefined): string {
 function settingsDraftFrom(settings: KnuthDesktopSettings): SettingsDraft {
   return {
     authMode: settings.authMode,
+    permissionMode: settings.permissionMode,
     modelBaseUrl: settings.modelBaseUrl,
     model: settings.model,
     timeout: String(settings.timeout || 60),
@@ -865,6 +868,7 @@ export function KnuthIMApp() {
       setSettingsMessage(undefined);
       const payload: KnuthDesktopSettingsInput = {
         authMode: settingsDraft.authMode,
+        permissionMode: settingsDraft.permissionMode,
         modelBaseUrl: settingsDraft.modelBaseUrl,
         model: settingsDraft.model,
         timeout: settingsDraft.timeout,
@@ -2205,6 +2209,20 @@ export function KnuthIMApp() {
                         }));
                       }}
                     />
+                  </label>
+                  <label className="settingsCheck">
+                    <input
+                      type="checkbox"
+                      checked={settingsDraft.permissionMode === "auto"}
+                      onChange={(event) => {
+                        setSettingsMessage(undefined);
+                        setSettingsDraft((current) => ({
+                          ...current,
+                          permissionMode: event.target.checked ? "auto" : "manual",
+                        }));
+                      }}
+                    />
+                    <span>Automatically approve file edits inside the workspace</span>
                   </label>
                   <div className="settingsMeta">
                     <span>AG-UI</span>

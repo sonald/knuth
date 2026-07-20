@@ -117,9 +117,12 @@ manifest 检查 canonical args，超限产生 model-visible `payload_too_large`�
 
 Auto Mode 是构造 `PolicyEngine` 时由用户级或 managed host 配置开启的权限模式，只对明确
 `auto_eligible` 的 trusted rule 调用 classifier；超时、异常和不确定均回退人工。hard deny、
-explicit ask 与 unknown binding 不能被 Auto Mode 绕过。IM/CLI 不再通过“Approve all/always”
-逐个伪造人工批准。动态 hard-deny adapter 同时返回当前规则 digest，classifier 接收组合后的
-policy digest；proposal 与 execution-time denial 因而都能审计实际策略版本。详见 ADR-015。
+explicit ask 与 unknown binding 不能被 Auto Mode 绕过。IM 的用户级设置或 CLI 显式
+`--permission-mode auto` 可开启 Auto Mode；当前 classifier 只自动允许 workspace 内的
+`write_file/edit_file`。IM 使用已配置 workspace，CLI 使用当前工作目录；workspace 外写入和
+`shell/python/workflow` 仍进入人工审批。CLI 不提供 `always`。动态 hard-deny adapter 同时
+返回当前规则 digest，classifier 接收组合后的 policy digest；proposal 与 execution-time
+denial 因而都能审计实际策略版本。详见 ADR-015。
 
 Electron 原生审批是同一 durable Approval 的 host adapter。主进程按 `thread_id` 查询 pending
 approval，显示 ledger 已脱敏且有界的 preview，并通过同一 `/approve` 控制入口记录

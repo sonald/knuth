@@ -34,6 +34,7 @@ class ServerConfig:
     workspace: Path | None
     auth_token: str | None
     native_approval_token: str | None
+    permission_mode: str
     env_file: Path | None
 
 
@@ -98,6 +99,12 @@ def parse_server_config(argv: Sequence[str] | None = None) -> ServerConfig:
         help="Optional host-only token proving a system-native approval decision.",
     )
     parser.add_argument(
+        "--permission-mode",
+        choices=("manual", "auto"),
+        default="manual",
+        help="Host-owned tool permission mode. Defaults to manual.",
+    )
+    parser.add_argument(
         "--env-file",
         default=env_args.env_file,
         help="Path to a dotenv-style config file. Defaults to .env.",
@@ -115,6 +122,7 @@ def parse_server_config(argv: Sequence[str] | None = None) -> ServerConfig:
         workspace=workspace,
         auth_token=args.auth_token or None,
         native_approval_token=args.native_approval_token or None,
+        permission_mode=args.permission_mode,
         env_file=_absolute_path(args.env_file),
     )
 
@@ -143,6 +151,8 @@ def main(argv: Sequence[str] | None = None) -> None:
             workflow_provider,
         ],
         tool_names_for_run=delegate_catalog,
+        permission_mode=config.permission_mode,
+        workspace=config.workspace,
     )
     delegate_catalog.bind(runtime)
     workflow_provider.bind(runtime)

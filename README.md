@@ -158,6 +158,13 @@ uv run knuth run --image screenshot.png "分析这个界面"
 uv run knuth run
 ```
 
+显式开启 Auto Mode；当前工作目录就是 workspace，只自动批准该目录内的
+`write_file/edit_file`，其他工具和目录外写入仍需人工审批：
+
+```bash
+uv run knuth --permission-mode auto run
+```
+
 交互模式里可以直接输入问题，也可以用 slash command：`/help`、`/tools`、`/resume`、
 `/status`、`/usage`、`/pending`、`/interrupt`、`/exit`。
 
@@ -211,8 +218,8 @@ CLI / IM 默认会注册这些工具：
 | 工具 | 说明 |
 |---|---|
 | `read_file` | 读取文本文件。 |
-| `write_file` | 写文件。需要审批。 |
-| `edit_file` | 精确字符串替换。需要审批。 |
+| `write_file` | 写文件。默认需要审批；Auto Mode 下工作区内自动批准。 |
+| `edit_file` | 精确字符串替换。默认需要审批；Auto Mode 下工作区内自动批准。 |
 | `glob` | 按 glob 找文件。 |
 | `grep` | 用 ripgrep 搜索内容。 |
 | `rlm_capture` | 把当前 run 最近一条真实用户消息保存为有界 RLM artifact。 |

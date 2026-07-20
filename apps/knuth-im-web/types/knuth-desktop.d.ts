@@ -5,6 +5,7 @@ export type KnuthDesktopSettings = {
   modelBaseUrl: string;
   model: string;
   timeout: number;
+  permissionMode: "manual" | "auto";
   workspace: string;
   dbPath: string;
   hasApiKey: boolean;
@@ -21,6 +22,7 @@ export type KnuthDesktopSettingsInput = {
   modelBaseUrl?: string;
   model?: string;
   timeout?: number | string;
+  permissionMode?: "manual" | "auto";
   workspace?: string;
   dbPath?: string;
   apiKey?: string;

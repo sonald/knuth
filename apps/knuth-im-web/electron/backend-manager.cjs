@@ -222,6 +222,8 @@ class BackendManager {
       dbPath,
       "--workspace",
       workspace,
+      "--permission-mode",
+      settings.permissionMode || "manual",
     ];
     if (fs.existsSync(envFile)) {
       args.push("--env-file", envFile);
@@ -247,20 +249,24 @@ class BackendManager {
       delete childEnv.KNUTH_BASE_URL;
     }
 
-    this.child = spawn(command.command, args, {
+    const child = spawn(command.command, args, {
       cwd: command.cwd,
       env: childEnv,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
+    this.child = child;
 
-    this.child.stdout.on("data", (chunk) => {
+    child.stdout.on("data", (chunk) => {
       this._recordOutput(chunk, "info");
     });
-    this.child.stderr.on("data", (chunk) => {
+    child.stderr.on("data", (chunk) => {
       this._recordOutput(chunk, "warn");
     });
-    this.child.on("exit", (code, signal) => {
+    child.on("exit", (code, signal) => {
+      if (this.child !== child) {
+        return;
+      }
       if (this.state.status === "ready") {
         this.state = {
           ...this.state,
@@ -272,7 +278,10 @@ class BackendManager {
       }
       this.child = null;
     });
-    this.child.on("error", (error) => {
+    child.on("error", (error) => {
+      if (this.child !== child) {
+        return;
+      }
       this.state = {
         ...this.state,
         status: "failed",
@@ -320,6 +329,7 @@ class BackendManager {
       modelBaseUrl: process.env.KNUTH_BASE_URL || "",
       model: process.env.KNUTH_MODEL || "",
       timeout: Number(process.env.KNUTH_TIMEOUT || 60),
+      permissionMode: "manual",
       workspace: localWorkspace(this.app, this.appRoot),
       dbPath:
         process.env.KNUTH_IM_DB_PATH ||

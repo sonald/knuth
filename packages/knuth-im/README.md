@@ -34,8 +34,13 @@ uv run knuth-im \
   --port 8000 \
   --db-path ~/.knuth/knuth-im.db \
   --workspace /path/to/workspace \
+  --permission-mode manual \
   --auth-token "$KNUTH_IM_AUTH_TOKEN"
 ```
+
+`--permission-mode auto` 只自动允许 `--workspace` 内标记为 `auto_eligible` 的文件修改；
+workspace 外写入与 `shell`、`python`、`workflow` 仍需人工审批。该参数只能由宿主启动参数
+开启，项目 `.env` 不能开启 Auto Mode。
 
 对应环境变量为 `KNUTH_IM_HOST`、`KNUTH_IM_PORT`、`KNUTH_IM_DB_PATH`、
 `KNUTH_IM_WORKSPACE`、`KNUTH_IM_AUTH_TOKEN` 和 `KNUTH_IM_ENV_FILE`。

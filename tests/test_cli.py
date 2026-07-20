@@ -21,7 +21,12 @@ from knuth.core.events import (
     UsageInfo,
     emit_transient_runtime_event,
 )
-from knuth.core.messages import InferenceMessage, InferenceRole, SystemSectionSource
+from knuth.core.messages import (
+    InferenceMessage,
+    InferenceRole,
+    SystemSectionSource,
+    ToolCall,
+)
 from knuth.core.skills import SkillInfo, SkillMetadata, SkillSource
 from knuth.core.types import RunStatus
 from knuth_cli.cli import main
@@ -216,6 +221,37 @@ class CapturingInferenceClient:
                 role=InferenceRole.ASSISTANT,
                 content="ok",
             ),
+        )
+
+
+class WritingInferenceClient:
+    model = "writing-model"
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.calls = 0
+
+    async def stream(self, messages, tools, config, runtime=None):
+        self.calls += 1
+        message = (
+            InferenceMessage(
+                role=InferenceRole.ASSISTANT,
+                tool_calls=[
+                    ToolCall(
+                        tool_call_id="write-call",
+                        name="write_file",
+                        arguments={"path": str(self.path), "content": "written"},
+                    )
+                ],
+            )
+            if self.calls == 1
+            else InferenceMessage(role=InferenceRole.ASSISTANT, content="done")
+        )
+        yield InferenceGenerationCompleted(
+            generation_id=f"generation-{self.calls}",
+            seq=1,
+            run_id=config.run_id,
+            message=message,
         )
 
 
@@ -506,6 +542,50 @@ class AgentConfigTests(unittest.TestCase):
 
 
 class CliRuntimeFactoryTests(unittest.TestCase):
+    def test_auto_mode_only_approves_file_writes_inside_cwd(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            workspace = root / "workspace"
+            workspace.mkdir()
+            outside = root / "outside.txt"
+            config_path = root / "knuth.yaml"
+            _write_yaml(
+                config_path,
+                {
+                    "api_key": "test-key",
+                    "base_url": "https://example.test/v1",
+                    "model": "test-model",
+                },
+            )
+
+            async def make_runtime(path: Path, db_name: str):
+                with patch(
+                    "knuth_cli.runtime.LiteLLMInferenceClient",
+                    return_value=WritingInferenceClient(path),
+                ):
+                    return await build_runtime(
+                        config_path=config_path,
+                        db_path=root / db_name,
+                        permission_mode="auto",
+                    )
+
+            previous_cwd = Path.cwd()
+            try:
+                os.chdir(workspace)
+                inside_runtime = anyio.run(make_runtime, Path("inside.txt"), "inside.db")
+                outside_runtime = anyio.run(make_runtime, outside, "outside.db")
+                inside_result = anyio.run(inside_runtime.run_once, "write inside")
+                outside_result = anyio.run(outside_runtime.run_once, "write outside")
+            finally:
+                os.chdir(previous_cwd)
+
+            self.assertEqual(inside_result.status, RunStatus.SUCCEEDED)
+            self.assertEqual(outside_result.status, RunStatus.WAITING_APPROVAL)
+            self.assertEqual(
+                (workspace / "inside.txt").read_text(encoding="utf-8"), "written"
+            )
+            self.assertFalse(outside.exists())
+
     def test_cli_prompt_sections_keep_base_role_before_user_prompt(self) -> None:
         async def scenario():
             providers = build_cli_system_sections("USER PROMPT")
@@ -1170,18 +1250,38 @@ class CliTests(unittest.TestCase):
             async def status(self, run_id: str) -> RunStatus:
                 return RunStatus.SUCCEEDED
 
-        async def runtime_factory(*, enable_plugins=False, debug=False):
-            captured.update(enable_plugins=enable_plugins, debug=debug)
+        async def runtime_factory(
+            *, enable_plugins=False, debug=False, permission_mode="manual"
+        ):
+            captured.update(
+                enable_plugins=enable_plugins,
+                debug=debug,
+                permission_mode=permission_mode,
+            )
             return FakeRuntime()
 
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             exit_code = main(
-                ["--debug", "--enable-plugins", "status", "run-1"],
+                [
+                    "--debug",
+                    "--enable-plugins",
+                    "--permission-mode",
+                    "auto",
+                    "status",
+                    "run-1",
+                ],
                 runtime_factory=runtime_factory,
             )
         self.assertEqual(exit_code, 0)
-        self.assertEqual(captured, {"enable_plugins": True, "debug": True})
+        self.assertEqual(
+            captured,
+            {
+                "enable_plugins": True,
+                "debug": True,
+                "permission_mode": "auto",
+            },
+        )
 
 
 class _RaisingStream:

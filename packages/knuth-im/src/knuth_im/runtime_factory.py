@@ -8,9 +8,15 @@ from pathlib import Path
 
 from knuth_cli.config import load_agent_config_from_env
 from knuth_cli.prompts import build_cli_message_middlewares, build_cli_system_sections
+from knuth_cli.runtime import workspace_edit_auto_classifier
 from knuth_cli.tools import create_cli_tool_provider
 from knuth_llmd import InferenceConfig, LiteLLMInferenceClient
-from knuth_runtime import AgentRuntime, SkillRuntimeConfig, build_sqlite_runtime
+from knuth_runtime import (
+    AgentRuntime,
+    PolicyEngine,
+    SkillRuntimeConfig,
+    build_sqlite_runtime,
+)
 from knuth_toold import ToolProvider
 from knuth_toold.broker import ToolNamesForRun
 
@@ -33,8 +39,16 @@ def build_runtime(
     *,
     tool_providers: Iterable[ToolProvider] = (),
     tool_names_for_run: ToolNamesForRun | None = None,
+    permission_mode: str = "manual",
+    workspace: str | Path | None = None,
 ) -> AgentRuntime:
     config = load_agent_config_from_env()
+    auto_classifier = None
+    if permission_mode == "auto":
+        if workspace is None:
+            raise ValueError("Auto Mode requires an explicit host workspace")
+        auto_classifier = workspace_edit_auto_classifier(workspace)
+
     return build_sqlite_runtime(
         inference_client=LiteLLMInferenceClient(
             model=config.model,
@@ -51,6 +65,10 @@ def build_runtime(
         message_middlewares=build_cli_message_middlewares(),
         tool_providers=[create_cli_tool_provider(), *tool_providers],
         tool_names_for_run=tool_names_for_run,
+        policy_engine=PolicyEngine(
+            permission_mode=permission_mode,
+            auto_classifier=auto_classifier,
+        ),
         include_default_tools=True,
         skill_config=SkillRuntimeConfig(
             roots=config.skill_roots or [],

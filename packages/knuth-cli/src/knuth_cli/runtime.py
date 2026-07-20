@@ -6,7 +6,12 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from knuth_llmd import InferenceConfig, LiteLLMInferenceClient
-from knuth_runtime import AgentRuntime, SkillRuntimeConfig, build_sqlite_runtime
+from knuth_runtime import (
+    AgentRuntime,
+    PolicyEngine,
+    SkillRuntimeConfig,
+    build_sqlite_runtime,
+)
 from knuth_runtime.debug import DEFAULT_DEBUG_SINK_DIR
 
 from knuth_cli.config import load_config
@@ -33,6 +38,24 @@ class _TelemetryExporterNoiseFilter(logging.Filter):
 _TELEMETRY_EXPORTER_NOISE_FILTER = _TelemetryExporterNoiseFilter()
 
 
+def workspace_edit_auto_classifier(workspace: Path | str):
+    workspace_root = Path(workspace).resolve()
+
+    async def classify(run_id, binding, args, policy_digest):
+        _ = run_id, binding, policy_digest
+        raw_path = args.get("path")
+        if not isinstance(raw_path, str) or not raw_path:
+            return None, "tool path is unavailable"
+        target = Path(raw_path)
+        if not target.is_absolute():
+            target = Path.cwd() / target
+        if not target.resolve().is_relative_to(workspace_root):
+            return None, "target is outside the configured workspace"
+        return True, "user enabled automatic workspace edits"
+
+    return classify
+
+
 def _configure_cli_telemetry(
     provider_options: Mapping[str, Any] | None,
 ) -> None:
@@ -57,6 +80,7 @@ async def build_runtime(
     db_path: Path | str | None = None,
     enable_plugins: bool = False,
     debug: bool = False,
+    permission_mode: str = "manual",
 ) -> AgentRuntime:
     config = await load_config(config_path, environ)
     _configure_cli_telemetry(config.provider_options)
@@ -77,6 +101,14 @@ async def build_runtime(
         section_providers=build_cli_system_sections(config.system_prompt),
         message_middlewares=build_cli_message_middlewares(),
         tool_providers=[create_cli_tool_provider()],
+        policy_engine=PolicyEngine(
+            permission_mode=permission_mode,
+            auto_classifier=(
+                workspace_edit_auto_classifier(Path.cwd())
+                if permission_mode == "auto"
+                else None
+            ),
+        ),
         include_default_tools=True,
         enable_plugins=enable_plugins,
         debug_sink_dir=DEFAULT_DEBUG_SINK_DIR if debug else None,

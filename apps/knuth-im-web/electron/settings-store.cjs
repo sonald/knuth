@@ -98,6 +98,14 @@ function normalizeAuthMode(value, model) {
   return normalizeModel(model).startsWith("chatgpt/") ? "chatgpt" : "api_key";
 }
 
+function normalizePermissionMode(value) {
+  const mode = asString(value) || "manual";
+  if (!["manual", "auto"].includes(mode)) {
+    throw new Error("Permission mode is invalid.");
+  }
+  return mode;
+}
+
 function normalizeTimeout(value) {
   if (value === undefined || value === null || value === "") {
     return DEFAULT_TIMEOUT;
@@ -252,6 +260,10 @@ class SettingsStore {
         "timeout" in input
           ? normalizeTimeout(input.timeout)
           : normalizeTimeout(previous.timeout),
+      permissionMode:
+        "permissionMode" in input
+          ? normalizePermissionMode(input.permissionMode)
+          : normalizePermissionMode(previous.permissionMode),
       workspace:
         "workspace" in input
           ? normalizeExistingDirectory(input.workspace, fallbackWorkspace)
@@ -320,6 +332,7 @@ class SettingsStore {
         config.timeout !== undefined
           ? normalizeTimeout(config.timeout)
           : normalizeTimeout(allowEnvFallback ? env.KNUTH_TIMEOUT : undefined),
+      permissionMode: normalizePermissionMode(config.permissionMode),
       workspace,
       dbPath,
       hasApiKey: authMode === "api_key" && (storedApiKey || envApiKey),
