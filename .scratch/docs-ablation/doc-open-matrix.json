@@ -1,0 +1,286 @@
+{
+ "t1A1": {
+  "worker": "w11",
+  "doc_opens": {
+   "AGENTS.md": 2,
+   "CONTEXT.md": 1,
+   "docs/decisions/ADR-00": 1
+  },
+  "cost_usd": 0.8536537,
+  "turns": 44,
+  "denials": 4
+ },
+ "t1A2": {
+  "worker": "w03",
+  "doc_opens": {
+   "AGENTS.md": 2,
+   "CONTEXT.md": 2,
+   "docs/architecture.md": 2,
+   "docs/decisions/ADR-004": 1,
+   "docs/decisions/ADR-006": 1
+  },
+  "cost_usd": 0.6638168,
+  "turns": 26,
+  "denials": 2
+ },
+ "t1A3": {
+  "worker": "w16",
+  "doc_opens": {
+   "AGENTS.md": 1,
+   "docs/decisions/README.md": 2,
+   "docs/decisions/ADR-004": 2,
+   "docs/architecture.md": 3,
+   "CONTEXT.md": 1
+  },
+  "cost_usd": 0.7868257,
+  "turns": 22,
+  "denials": 2
+ },
+ "t1B1": {
+  "worker": "w07",
+  "doc_opens": {
+   "AGENTS.md": 1,
+   "docs/architecture.md": 3
+  },
+  "cost_usd": 0.7363867999999999,
+  "turns": 24,
+  "denials": 1
+ },
+ "t1B2": {
+  "worker": "w01",
+  "doc_opens": {
+   "AGENTS.md": 1,
+   "CONTEXT.md": 2,
+   "docs/architecture.md": 4
+  },
+  "cost_usd": 0.94575,
+  "turns": 43,
+  "denials": 4
+ },
+ "t1B3": {
+  "worker": "w14",
+  "doc_opens": {
+   "AGENTS.md": 1,
+   "CONTEXT.md": 1,
+   "docs/architecture.md": 4,
+   "docs/decisions": 1
+  },
+  "cost_usd": 0.8322949,
+  "turns": 30,
+  "denials": 3
+ },
+ "t1C1": {
+  "worker": "w09",
+  "doc_opens": {
+   "AGENTS.md": 1
+  },
+  "cost_usd": 0.7484787,
+  "turns": 27,
+  "denials": 3
+ },
+ "t1C2": {
+  "worker": "w18",
+  "doc_opens": {
+   "AGENTS.md": 1
+  },
+  "cost_usd": 0.6951722999999999,
+  "turns": 21,
+  "denials": 1
+ },
+ "t1C3": {
+  "worker": "w05",
+  "doc_opens": {
+   "AGENTS.md": 1
+  },
+  "cost_usd": 0.7389179,
+  "turns": 27,
+  "denials": 1
+ },
+ "t1sA1": {
+  "worker": "x04",
+  "doc_opens": {
+   "CONTEXT.md": 1,
+   "docs/extensible-agent-runtime-design.md": 2,
+   "docs/decisions/ADR-013-agui-live-invocation-lifecycle.md": 1
+  },
+  "cost_usd": 0.9307947,
+  "turns": 51,
+  "denials": 2
+ },
+ "t1sA2": {
+  "worker": "x08",
+  "doc_opens": {
+   "AGENTS.md": 1,
+   "CONTEXT.md": 1,
+   "docs/decisions/ADR-004": 1,
+   "docs/decisions/ADR-006": 1,
+   "docs/decisions/ADR-013": 1
+  },
+  "cost_usd": 0.7199736,
+  "turns": 17,
+  "denials": 0
+ },
+ "t1sA3": {
+  "worker": "x02",
+  "doc_opens": {
+   "AGENTS.md": 1,
+   "CONTEXT.md": 2,
+   "docs/decisions/ADR-007": 2,
+   "docs/decisions/ADR-013": 3,
+   "docs/decisions/ADR-006": 2,
+   "docs/architecture.md": 2,
+   "docs/decisions/ADR-00": 1,
+   "docs/decisions/ADR-013-agui-live-invocation-lifecycle.md": 2
+  },
+  "cost_usd": 0.9997511,
+  "turns": 52,
+  "denials": 8
+ },
+ "t1sB1": {
+  "worker": "x09",
+  "doc_opens": {
+   "AGENTS.md": 1,
+   "CONTEXT.md": 1,
+   "docs/architecture.md": 1,
+   "docs/decisions": 1
+  },
+  "cost_usd": 0.8019086,
+  "turns": 30,
+  "denials": 5
+ },
+ "t1sB2": {
+  "worker": "x01",
+  "doc_opens": {
+   "AGENTS.md": 1,
+   "CONTEXT.md": 1,
+   "docs/architecture.md": 1,
+   "docs/decisions": 1
+  },
+  "cost_usd": 0.9440824,
+  "turns": 37,
+  "denials": 4
+ },
+ "t1sB3": {
+  "worker": "x06",
+  "doc_opens": {
+   "AGENTS.md": 1,
+   "CONTEXT.md": 1,
+   "docs/architecture.md": 2,
+   "docs/decisions": 2
+  },
+  "cost_usd": 0.7710825,
+  "turns": 36,
+  "denials": 2
+ },
+ "t1sC1": {
+  "worker": "x03",
+  "doc_opens": {
+   "AGENTS.md": 1,
+   "docs/decisions": 1
+  },
+  "cost_usd": 0.7171646,
+  "turns": 28,
+  "denials": 4
+ },
+ "t1sC2": {
+  "worker": "x07",
+  "doc_opens": {
+   "AGENTS.md": 1,
+   "docs/decisions": 1
+  },
+  "cost_usd": 0.9908618000000001,
+  "turns": 62,
+  "denials": 6
+ },
+ "t1sC3": {
+  "worker": "x05",
+  "doc_opens": {
+   "AGENTS.md": 1,
+   "docs/decisions": 1
+  },
+  "cost_usd": 0.6308595000000001,
+  "turns": 27,
+  "denials": 2
+ },
+ "t2A1": {
+  "worker": "w12",
+  "doc_opens": {
+   "AGENTS.md": 1
+  },
+  "cost_usd": 0.3865191,
+  "turns": 17,
+  "denials": 0
+ },
+ "t2A2": {
+  "worker": "w02",
+  "doc_opens": {
+   "AGENTS.md": 1
+  },
+  "cost_usd": 0.312642,
+  "turns": 20,
+  "denials": 0
+ },
+ "t2A3": {
+  "worker": "w15",
+  "doc_opens": {
+   "AGENTS.md": 1
+  },
+  "cost_usd": 0.3570779,
+  "turns": 12,
+  "denials": 0
+ },
+ "t2B1": {
+  "worker": "w08",
+  "doc_opens": {
+   "AGENTS.md": 1
+  },
+  "cost_usd": 0.3644817,
+  "turns": 15,
+  "denials": 0
+ },
+ "t2B2": {
+  "worker": "w17",
+  "doc_opens": {
+   "AGENTS.md": 1
+  },
+  "cost_usd": 0.3182055,
+  "turns": 11,
+  "denials": 0
+ },
+ "t2B3": {
+  "worker": "w04",
+  "doc_opens": {
+   "AGENTS.md": 1
+  },
+  "cost_usd": 0.35643290000000005,
+  "turns": 14,
+  "denials": 1
+ },
+ "t2C1": {
+  "worker": "w10",
+  "doc_opens": {
+   "AGENTS.md": 1
+  },
+  "cost_usd": 0.33183779999999996,
+  "turns": 18,
+  "denials": 0
+ },
+ "t2C2": {
+  "worker": "w13",
+  "doc_opens": {
+   "AGENTS.md": 1
+  },
+  "cost_usd": 0.3543217,
+  "turns": 18,
+  "denials": 0
+ },
+ "t2C3": {
+  "worker": "w06",
+  "doc_opens": {
+   "AGENTS.md": 1
+  },
+  "cost_usd": 0.3526513,
+  "turns": 21,
+  "denials": 0
+ }
+}

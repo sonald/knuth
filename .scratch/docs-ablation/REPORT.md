@@ -83,18 +83,25 @@ prompt)重跑 9 个 run,双探针集仍全过。27/27 个 replicate 无一 crash
   删除。
 - **R2(meta 层:ADRs + skills.md + draft)**:median(A)−median(B) = **0** →
   删除 draft 与 skills.md;ADR 从 agent 路由除名,文件保留为人类历史记录。
-- **R3(从未打开)**:skills.md、docs/agents/*、19/21 个 ADR 在任何包含它们的
-  replicate 中从未被打开。56KB draft 仅被打开一次(x04,symptom-only A 组),该
-  run 恰是全场最低 judge 分(8)与同波最高成本($0.93, 51 轮)。
+- **R3(从未打开)**:skills.md 与 docs/agents/* 在任何包含它们的 replicate 中
+  从未被打开;parent 树共 12 个 ADR(仅 A 组可见,9 个 replicate),只有
+  ADR-004/006/007/013 四个被打开过,其余 8 个从未。56KB draft 仅在 x04
+  (symptom-only A 组)被打开。t1s 三条件各有恰好一个 replicate 拿 judge 8
+  (x04=A、x09=B、x07=C),条件间无方向性差异。
 
 ### 泄漏审计
 
 - 工具输入+工具结果全量扫描:无副本互访、无 harness/探针/映射泄漏、无真仓访问;
   "从未打开"的文件正文字符串未在任何 transcript 出现(architecture.md 里的链接
   文字造成 2 处假阳性,已核排)。
-- 勘误:`--setting-sources project` 下 AGENTS.md **不会**自动注入——18+9 个 worker
-  全部用工具显式读取了它(每个 run 的第一批动作);C 组 worker 还会主动
-  `ls docs docs/decisions` 找文档,找不到就从代码出发,质量无损。
+- 勘误:`--setting-sources project` 下 AGENTS.md **不会**自动注入——27 个 worker
+  中 26 个用工具显式读取了它(通常是 run 的第一批动作;x04 未读)。C 组 worker 会
+  主动 `ls docs docs/decisions` 找文档,找不到就从代码出发,质量无损。
+- x 组(决定 R1 的 9 个 run)单独重扫:无兄弟副本/grading/sanity/harness/真仓路径
+  访问,"从未打开"文件的正文字符串未出现。8/9 个 worker 独立把新测试命名为
+  `test_control_idempotency.py`,该字符串在 harness 与 parent 树均不存在,且每个
+  transcript 中首现均在 assistant 消息——收敛命名,非泄漏。准确表述是"未观察到
+  任何越界访问,且唯一一次越界尝试被工具护栏拦截",而非"物理上不可达"。
 
 ## 4. 评测后删减(本 commit)
 
@@ -130,8 +137,10 @@ README)、宽泛 `except Exception`、线性扫描事件做重放比较、空字
 
 ## 7. 结论
 
-在本仓库、这类任务上,**除了极小的根指令(测试命令、约定 lint 指针、issue 布局、
-构建一行、少量"未实现"否定清单)之外,没有任何 agent-facing prose 挣回了它的上下
-文窗口**。agent 会出于惯例去读文档(A/B 组每个 T1 run 都读了),读了也不变好,
-在 symptom-only 轮反而伴随更高成本(A $0.93 vs C $0.72,51 轮 vs 28 轮)。
+在本仓库、这类任务上,**除最小根指令外,没有任何 agent-facing prose 达到预注册
+的保留举证标准**(27/27 replicate 全部顶到计分上限,B−C=0、A−B=0)。这是"未证明
+有收益",不是"证明了有害":agent 会出于惯例去读文档(A/B 组每个 T1 run 都读了),
+读了之后探针、回归、judge 三个维度都测不出任何改善;成本区间在条件间重叠
+(t1s:A $0.72–1.00,C $0.63–0.99),同样无可检测差异。按用户规则,null 即删。
 可机器化的约定放进 lint 后,违规在测试里直接失败,不需要 prose 重申。
+全部删除文件可从 git 恢复:`git show 20e79e7^:CONTEXT.md` 等。

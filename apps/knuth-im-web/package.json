@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "typecheck": "tsc --noEmit || (echo 'typecheck failed: cleaning stale .next types and retrying' && rm -rf .next && tsc --noEmit)",
+    "typecheck": "sh -c 'out=$(tsc --noEmit 2>&1); s=$?; [ $s -eq 0 ] && exit 0; echo \"$out\"; echo \"$out\" | grep -q \"\\.next/\" || exit $s; echo \"stale .next types detected: cleaning and retrying\"; rm -rf .next; tsc --noEmit'",
     "sidecar:build": "rm -rf sidecar/knuth-im sidecar/knuth-im.exe && uv run --with pyinstaller pyinstaller --noconfirm --clean --onedir --collect-data litellm --collect-submodules tiktoken_ext --name knuth-im --distpath sidecar --workpath ../../.scratch/pyinstaller/build --specpath ../../.scratch/pyinstaller/spec ../../packages/knuth-im/src/knuth_im/__main__.py",
     "electron:dev": "node scripts/electron-dev.mjs",
     "electron:dir": "npm run sidecar:build && npm run typecheck && npm run build && ELECTRON_MIRROR=${ELECTRON_MIRROR:-https://npmmirror.com/mirrors/electron/} electron-builder --mac --dir --publish never",
