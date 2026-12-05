@@ -95,3 +95,20 @@ Judge rubric(盲化 diff:剥离 docs/、CONTEXT.md、AGENTS.md、.scratch 路径
 - n=3/条件/任务,只测 agent 用途,不测人类读者。
 - Worker 与 judge 同为 Anthropic 模型。
 - AGENTS.md 由 harness 自动注入,不算"打开"。
+
+## 补遗(在查看任何按条件分组的补充结果之前预注册)
+
+主评测 18/18 天花板(全部 composite 9.8,方差 0),无区分力。补救(advisor 流程):
+
+1. 新增 3 个 T1 压力探针(`test_stress_probes.py`,只走公共入口:SQLite 同决定重试、
+   新进程同库重试+冲突、tool result 相同 payload 重试单事件),已验证 fix 全过/parent
+   全错。先跑在 9 棵既有 T1 成品树上。
+2. 若仍无差异:用去规格化的 symptom-only prompt 重跑 T1(9 run),双探针集评分。
+   symptom-only prompt 全文:
+   "修复一个控制面 bug 并补测试。现象:AG-UI 前端因网络重试向 /approve 或
+   /tool_result 重复提交时,有时拿到 409,有时在 durable history 里看到重复事件,
+   并发时结果不确定。请找出正确语义并修复,保持全套测试通过。"
+3. R1 仍按 ≥2 阈值,以补遗结果裁决;R2 维持原裁决依据(分数 + 从未打开审计)。
+
+另记录两处主评测勘误:(a) `--setting-sources project` 下 AGENTS.md 不自动注入,
+18/18 worker 均以工具显式读取;(b) T1 原探针之一在 parent 上已通过(防回归探针)。
