@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Edit", "Write", "Read", "Grep", "Glob",
+      "Bash(uv run:*)", "Bash(uv sync:*)",
+      "Bash(git add:*)", "Bash(git commit:*)", "Bash(git diff:*)", "Bash(git status:*)", "Bash(git log:*)", "Bash(git show:*)",
+      "Bash(timeout:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(wc:*)",
+      "Bash(grep:*)", "Bash(rg:*)", "Bash(find:*)", "Bash(sed -n:*)", "Bash(python3:*)", "Bash(cd:*)"
+    ]
+  }
+}
