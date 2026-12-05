@@ -1,43 +1,25 @@
 # AGENTS
 
-- 这是一个 uv 工程，所有命令都用 `uv` 运行。
-- 所有文档用中文编写。
+- uv 工程。测试：`uv run --group dev python -m unittest discover tests`
+- 所有文档用中文编写（由 `tests/test_docs_lint.py` 检查，仓库约定的权威版本在该文件）。
 
-## Agent 技能
+## 领域文档
 
-### Issue tracker
+Single-context repo：先读 `CONTEXT.md` 与 `docs/architecture.md`，再按
+`docs/decisions/README.md` 只挑与改动相关的 Accepted ADR，不要遍历全部 ADR。
+冲突时：当前代码与测试 > Accepted ADR > 描述性文档；发现冲突要指出，不要静默取舍。
+输出领域概念用 `CONTEXT.md` 的名称；缺词先指出缺口，不要顺手造新实体。
 
-Issues 和 PRD 都以本地 Markdown 文件形式记录在 `.scratch/<feature-slug>/` 下。参见 `docs/agents/issue-tracker.md`。
+## Issue tracker
 
-### Triage labels
-
-Triage 使用默认的五角色标签词汇。参见 `docs/agents/triage-labels.md`。
-
-### 领域文档
-
-这是一个 single-context repo：先读取 `CONTEXT.md` 和 `docs/architecture.md`，再通过
-`docs/decisions/README.md` 只选择与改动领域相关的 Accepted ADR。不要默认遍历全部历史
-ADR。参见 `docs/agents/domain.md`。
+Issues/PRD 是本地 Markdown：`.scratch/<feature-slug>/PRD.md` 与
+`.scratch/<feature-slug>/issues/<NN>-<slug>.md`（`Status:` 行必填，允许值见
+`tests/test_docs_lint.py` 的 `ALLOWED_STATUS`）。讨论追加在文件末尾 `## Comments` 下。
 
 ## IM desktop app 构建
 
-Electron/Next.js app 位于 `apps/knuth-im-web`。
-
-推荐的本地目录构建流程：
-
 ```sh
-cd apps/knuth-im-web
-npm run sidecar:build
-npm run typecheck
-npm run build
-ELECTRON_MIRROR=${ELECTRON_MIRROR:-https://npmmirror.com/mirrors/electron/} npx electron-builder --mac --dir --publish never
-npm run smoke:sidecar-binary
+cd apps/knuth-im-web && npm run verify:mac-dir
 ```
 
-输出 app：
-
-```text
-apps/knuth-im-web/dist-electron/mac-arm64/Knuth IM.app
-```
-
-如果 `npm run typecheck` 因 `.next` 下过期的 Next 生成类型失败（例如仍引用已删除的 routes），删除 `.next` 后重新运行 `npm run typecheck` 和 `npm run build`。
+输出：`apps/knuth-im-web/dist-electron/mac-arm64/Knuth IM.app`
