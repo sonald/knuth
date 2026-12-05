@@ -1,0 +1,12 @@
+{
+ "worker": "w02",
+ "condition": "t2A2",
+ "probe_frac": 1.0,
+ "probes": {
+  "test_run_once_streams_answer_to_stdout": "pass",
+  "test_interactive_resume_slash_command_resumes_current_run": "pass",
+  "test_interactive_resume_slash_command_accepts_run_id": "pass"
+ },
+ "regression": 1,
+ "partial_score": 8.0
+}

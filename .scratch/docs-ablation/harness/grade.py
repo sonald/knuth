@@ -74,7 +74,15 @@ def main(w: str) -> None:
                    "discover", "tests"], gdir, timeout=900)
     regression = 1 if rc == 0 and ("OK" in out.splitlines()[-1] if out else False) else 0
     # 探针:覆盖 post-commit 测试文件后跑指定方法
-    spec = PROBES[task]
+    spec = {k: list(v) if isinstance(v, list) else v for k, v in PROBES[task].items()}
+    if cond.startswith("t1s"):
+        spec = {"dir": PROBES["1"]["dir"],
+                "files": PROBES["1"]["files"] + ["test_stress_probes.py"],
+                "methods": PROBES["1"]["methods"] + [
+                    "tests.test_stress_probes.StressProbes.test_sqlite_same_decision_retry_is_idempotent",
+                    "tests.test_stress_probes.StressProbes.test_fresh_runtime_retry_same_db_is_idempotent_and_conflict_raises",
+                    "tests.test_stress_probes.StressProbes.test_tool_result_same_payload_retry_single_completion",
+                ]}
     for f in spec["files"]:
         shutil.copy(spec["dir"] / f, gdir / "tests" / f)
     passed = 0

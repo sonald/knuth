@@ -1,0 +1,541 @@
+diff --git a/packages/knuth-agui/README.md b/packages/knuth-agui/README.md
+index 5e436a8..6bf6cb4 100644
+--- a/packages/knuth-agui/README.md
++++ b/packages/knuth-agui/README.md
+@@ -25,6 +25,7 @@ AgentRuntime
+ - `POST /pause`：进入可恢复暂停
+ - `POST /approve`：解决审批，调用方随后打开/附着 `/agent`
+ - `POST /tool_result`：记录 client-tool result，调用方随后继续 `/agent`
++- 上述两个接口可安全重试：相同决定/相同结果返回 200 且不追加事件，不同的返回 409（先写者胜）。结果按脱敏后的 `outcome` 与内容比较，非字符串内容按键排序序列化
+ 
+ SSE 断开只取消订阅，不终止 live invocation。生命周期语义见
+ [ADR-013](../../docs/decisions/ADR-013-agui-live-invocation-lifecycle.md)。
+diff --git a/packages/knuth-agui/src/knuth_agui/app.py b/packages/knuth-agui/src/knuth_agui/app.py
+index 9b8d412..4eb243c 100644
+--- a/packages/knuth-agui/src/knuth_agui/app.py
++++ b/packages/knuth-agui/src/knuth_agui/app.py
+@@ -298,7 +298,9 @@ def _tool_result_observation(body: dict[str, Any]) -> str:
+ 
+     if isinstance(value, str):
+         return value
+-    return json.dumps(value, ensure_ascii=False, default=str)
++    # Sorted keys make the observation canonical: a retry that serializes the
++    # same object in another key order is still the same result.
++    return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+ 
+ 
+ def _is_authorized(request: Request, auth_token: str) -> bool:
+@@ -599,6 +601,8 @@ def create_app(
+             )
+         except KeyError as exc:
+             raise HTTPException(status_code=404, detail="approval not found") from exc
++        except LedgerError as exc:
++            raise HTTPException(status_code=409, detail=str(exc)) from exc
+         return approval.model_dump(mode="json", by_alias=True)
+ 
+     @app.get("/threads/{thread_id}/artifacts/{artifact_id}")
+diff --git a/packages/knuth-runtime/src/knuth_runtime/agent.py b/packages/knuth-runtime/src/knuth_runtime/agent.py
+index b4113b9..1ef8b92 100644
+--- a/packages/knuth-runtime/src/knuth_runtime/agent.py
++++ b/packages/knuth-runtime/src/knuth_runtime/agent.py
+@@ -10,7 +10,12 @@ from knuth.core.events import (
+     InferenceGenerationCompleted,
+     RuntimeEvent,
+ )
+-from knuth.core.invocations import Approval, ToolInvocation, ToolInvocationStatus
++from knuth.core.invocations import (
++    Approval,
++    ApprovalStatus,
++    ToolInvocation,
++    ToolInvocationStatus,
++)
+ from knuth.core.messages import InferenceMessage, InferenceRole, UserImageInput
+ from knuth.core.runs import AgentRun
+ from knuth.core.skills import SkillInfo
+@@ -157,12 +162,23 @@ class AgentRuntime:
+     async def _resolve_approval(
+         self, approval_id: str, resolution: Literal["approved", "denied"]
+     ) -> Approval:
++        """First writer wins; repeating the winning decision is a no-op.
++
++        The ledger rejects a second resolution inside its transaction, so the
++        comparison happens only after a rejected write: no check-then-act race.
++        """
+         ledger = self._services.ledger
+         approval = await ledger.get_approval(approval_id)
+-        await ledger.apply(
+-            approval.run_id,
+-            ApprovalResolvedDraft(approval_id=approval_id, resolution=resolution),
+-        )
++        try:
++            await ledger.apply(
++                approval.run_id,
++                ApprovalResolvedDraft(approval_id=approval_id, resolution=resolution),
++            )
++        except LedgerError:
++            approval = await ledger.get_approval(approval_id)
++            if approval.status != ApprovalStatus(resolution):
++                raise
++            return approval
+         return await ledger.get_approval(approval_id)
+ 
+     async def resolve_unknown(
+@@ -207,6 +223,9 @@ class AgentRuntime:
+ 
+         This only appends the observation. The caller must resume the run
+         explicitly so transport adapters do not hide control-flow ownership.
++
++        Resubmitting the recorded result returns the invocation without
++        appending anything; a different result raises ``LedgerError``.
+         """
+         ledger = self._services.ledger
+         invocation = await ledger.get_invocation(tool_call_id)
+@@ -214,19 +233,43 @@ class AgentRuntime:
+             raise KeyError(
+                 f"tool invocation {tool_call_id} does not belong to run {run_id}"
+             )
+-        await ledger.apply(
+-            run_id,
+-            ToolInvocationCompletedDraft(
+-                tool_call_id=tool_call_id,
+-                tool_name=invocation.tool_name,
+-                outcome=outcome,
+-                observation=observation,
+-                tool_status=tool_status,
+-            ),
++        draft = ToolInvocationCompletedDraft(
++            tool_call_id=tool_call_id,
++            tool_name=invocation.tool_name,
++            outcome=outcome,
++            observation=observation,
++            tool_status=tool_status,
+         )
++        try:
++            await ledger.apply(run_id, draft)
++        except LedgerError:
++            if not await self._is_recorded_completion(run_id, draft):
++                raise
++            return await ledger.get_invocation(tool_call_id)
+         await self._run_after_tool_result_committed(run_id)
+         return await ledger.get_invocation(tool_call_id)
+ 
++    async def _is_recorded_completion(
++        self, run_id: str, draft: ToolInvocationCompletedDraft
++    ) -> bool:
++        """Whether ``draft`` repeats the completion already in the log."""
++        ledger = self._services.ledger
++        invocation = await ledger.get_invocation(draft.tool_call_id)
++        if not invocation.observation_recorded:
++            return False
++        # The log holds the redacted form, so compare like with like.
++        expected = ledger.redact(draft)
++        fields = set(ToolInvocationCompletedDraft.model_fields)
++        for event in reversed(await ledger.list_events(run_id)):
++            if (
++                event.type == "tool.invocation_completed"
++                and event.tool_call_id == draft.tool_call_id
++            ):
++                return event.model_dump(include=fields) == expected.model_dump(
++                    include=fields
++                )
++        return False
++
+     async def _run_after_tool_result_committed(self, run_id: str) -> None:
+         runner = self._services.message_middleware_runner
+         if runner is None:
+diff --git a/packages/knuth-runtime/src/knuth_runtime/ledger.py b/packages/knuth-runtime/src/knuth_runtime/ledger.py
+index 983b822..2a7f4dd 100644
+--- a/packages/knuth-runtime/src/knuth_runtime/ledger.py
++++ b/packages/knuth-runtime/src/knuth_runtime/ledger.py
+@@ -191,6 +191,10 @@ class RunLedger(Protocol):
+     async def get_invocation(self, tool_call_id: str) -> ToolInvocation:
+         ...
+ 
++    def redact(self, draft: DurableRuntimeEventDraft) -> DurableRuntimeEventDraft:
++        """The form ``apply`` would persist; used to compare retried writes."""
++        ...
++
+     async def refold(self) -> RefoldStats:
+         ...
+ 
+@@ -1237,7 +1241,7 @@ class _LedgerMixin[TxnT]:
+     ) -> StoredRuntimeEvent:
+         if isinstance(draft, MessageRewriteAnchorDraft | MessageRewriteMessageDraft):
+             raise LedgerError("message rewrite events must be written with apply_many")
+-        draft = self._redact(draft)
++        draft = self.redact(draft)
+         return await self._transact(run_id, draft)
+ 
+     async def apply_many(
+@@ -1251,7 +1255,7 @@ class _LedgerMixin[TxnT]:
+         notice and ``run.interrupted`` facts. Each draft is reduced against the
+         running view so ordering invariants still hold within the batch.
+         """
+-        redacted = [self._redact(draft) for draft in drafts]
++        redacted = [self.redact(draft) for draft in drafts]
+         _validate_rewrite_draft_batch(redacted)
+         return await self._transact_many(run_id, redacted)
+ 
+@@ -1260,7 +1264,7 @@ class _LedgerMixin[TxnT]:
+         await self.apply(run_id, RunCreatedDraft(query=query))
+         return await self.get_run(run_id)
+ 
+-    def _redact(self, draft: DurableRuntimeEventDraft) -> DurableRuntimeEventDraft:
++    def redact(self, draft: DurableRuntimeEventDraft) -> DurableRuntimeEventDraft:
+         if self._redactor is None:
+             return draft
+         return self._redactor.redact_event(draft)
+diff --git a/tests/test_agui_spike.py b/tests/test_agui_spike.py
+index d7c45a8..f1ccc2b 100644
+--- a/tests/test_agui_spike.py
++++ b/tests/test_agui_spike.py
+@@ -819,7 +819,35 @@ class AGUIM2Tests(unittest.TestCase):
+                     "result": {"href": "http://localhost:3000/", "locale": "en-US"},
+                 },
+             )
+-            self.assertEqual(duplicate.status_code, 409, duplicate.text)
++            self.assertEqual(duplicate.status_code, 200, duplicate.text)
++            self.assertEqual(duplicate.json(), tool_result.json())
++            reordered = client.post(
++                "/tool_result",
++                json={
++                    "runId": run_id,
++                    "toolCallId": "client-call-1",
++                    "result": {"locale": "en-US", "href": "http://localhost:3000/"},
++                },
++            )
++            self.assertEqual(reordered.status_code, 200, reordered.text)
++            for changed in (
++                {"result": {"href": "http://other/", "locale": "en-US"}},
++                {
++                    "result": {"href": "http://localhost:3000/", "locale": "en-US"},
++                    "outcome": "failed",
++                },
++            ):
++                conflict = client.post(
++                    "/tool_result",
++                    json={"runId": run_id, "toolCallId": "client-call-1", **changed},
++                )
++                self.assertEqual(conflict.status_code, 409, conflict.text)
++            completions = [
++                event
++                for event in anyio.run(runtime.events, run_id)
++                if event.type == "tool.invocation_completed"
++            ]
++            self.assertEqual(len(completions), 1)
+             self.assertEqual(
+                 client.get(f"/threads/{run_id}/tool-requests").json()["requests"],
+                 [],
+@@ -855,6 +883,16 @@ class AGUIM2Tests(unittest.TestCase):
+             self.assertEqual(tool_messages[0]["toolCallId"], "client-call-1")
+             self.assertIn("localhost:3000", tool_messages[0]["content"])
+ 
++            late_retry = client.post(
++                "/tool_result",
++                json={
++                    "runId": run_id,
++                    "toolCallId": "client-call-1",
++                    "result": {"href": "http://localhost:3000/", "locale": "en-US"},
++                },
++            )
++            self.assertEqual(late_retry.status_code, 200, late_retry.text)
++
+         global_tools = anyio.run(runtime.tools)
+         self.assertIn(
+             "browser_context",
+diff --git a/tests/test_control_idempotency.py b/tests/test_control_idempotency.py
+new file mode 100644
+index 0000000..bd19b36
+--- /dev/null
++++ b/tests/test_control_idempotency.py
+@@ -0,0 +1,290 @@
++"""控制面重试语义:相同决定/结果幂等,不同的才冲突,先写者胜。"""
++
++from __future__ import annotations
++
++import tempfile
++import unittest
++from pathlib import Path
++
++import anyio
++from starlette.testclient import TestClient
++
++from knuth.core.invocations import (
++    ApprovalStatus,
++    ToolCallDecision,
++    args_hash_for,
++)
++from knuth.core.messages import ToolCall
++from knuth.core.runtime_events import (
++    ApprovalRequestedDraft,
++    ApprovalResolvedDraft,
++    ContextSnapshot,
++    ModelCompletedDraft,
++    PlannedToolCall,
++    StepStartedDraft,
++    ToolBatchPlannedDraft,
++    ToolInvocationAwaitingExternalResultDraft,
++    ToolProposedDraft,
++    UserMessageDraft,
++)
++from knuth_agui import create_app
++from knuth_llmd import InferenceConfig
++from knuth_runtime import LedgerError, build_memory_runtime, build_sqlite_runtime
++
++_RUN_ID = "run_idempotency"
++_CALL_ID = "call-1"
++_APPROVAL_ID = "appr-1"
++
++
++def _runtimes():
++    """每个场景都跑内存账本和 SQLite 账本(默认带脱敏)两遍。"""
++    with tempfile.TemporaryDirectory() as temp_dir:
++        yield "memory", build_memory_runtime(None, InferenceConfig())
++        yield "sqlite", build_sqlite_runtime(
++            inference_client=None,
++            inference_config=InferenceConfig(),
++            db_path=Path(temp_dir, "knuth.db"),
++        )
++
++
++async def _seed(runtime, *, waiting_for: str) -> None:
++    """把 run 推进到等待审批或等待外部结果。"""
++    ledger = runtime._services.ledger
++    await ledger.create_run("q", _RUN_ID)
++    snapshot = ContextSnapshot(
++        messages_hash="m",
++        tools_hash="t",
++        preamble_hash="p",
++        model_config_hash="c",
++        message_count=1,
++        tool_count=0,
++    )
++    approval = waiting_for == "approval"
++    drafts = [
++        UserMessageDraft(content="q"),
++        StepStartedDraft(step_id="s1", index=1, snapshot=snapshot),
++        ModelCompletedDraft(
++            step_id="s1",
++            tool_calls=[ToolCall(tool_call_id=_CALL_ID, name="tool", arguments={})],
++        ),
++        ToolBatchPlannedDraft(
++            batch_id="b1",
++            step_id="s1",
++            calls=[
++                PlannedToolCall(
++                    tool_call_id=_CALL_ID,
++                    index=0,
++                    name="tool",
++                    args={},
++                    args_hash=args_hash_for({}),
++                )
++            ],
++        ),
++        ToolProposedDraft(
++            tool_call_id=_CALL_ID,
++            decision=ToolCallDecision.REQUIRES_APPROVAL
++            if approval
++            else ToolCallDecision.ALLOWED,
++        ),
++        ApprovalRequestedDraft(
++            approval_id=_APPROVAL_ID,
++            tool_call_id=_CALL_ID,
++            args_hash=args_hash_for({}),
++            title="t",
++            reason="r",
++            risk="high",
++        )
++        if approval
++        else ToolInvocationAwaitingExternalResultDraft(
++            tool_call_id=_CALL_ID, tool_name="tool", args={}
++        ),
++    ]
++    for draft in drafts:
++        await ledger.apply(_RUN_ID, draft)
++
++
++async def _events(runtime, event_type: str) -> list:
++    return [e for e in await runtime.events(_RUN_ID) if e.type == event_type]
++
++
++async def _race(*calls) -> list[str]:
++    outcomes: list[str] = []
++
++    async def attempt(call) -> None:
++        try:
++            await call()
++        except LedgerError:
++            outcomes.append("conflict")
++        else:
++            outcomes.append("ok")
++
++    async with anyio.create_task_group() as tg:
++        for call in calls:
++            tg.start_soon(attempt, call)
++    return sorted(outcomes)
++
++
++class ApprovalIdempotencyTests(unittest.TestCase):
++    def test_same_decision_replays_and_opposite_decision_conflicts(self) -> None:
++        for decision, opposite in (("approve", "deny"), ("deny", "approve")):
++            for name, runtime in _runtimes():
++
++                async def scenario() -> None:
++                    await _seed(runtime, waiting_for="approval")
++                    first = await getattr(runtime, decision)(_APPROVAL_ID)
++                    again = await getattr(runtime, decision)(_APPROVAL_ID)
++                    self.assertEqual(again, first)
++                    with self.assertRaises(LedgerError):
++                        await getattr(runtime, opposite)(_APPROVAL_ID)
++                    self.assertEqual(
++                        len(await _events(runtime, "approval.resolved")), 1
++                    )
++
++                with self.subTest(ledger=name, decision=decision):
++                    anyio.run(scenario)
++
++    def test_retry_keeps_first_resolved_by(self) -> None:
++        for name, runtime in _runtimes():
++
++            async def scenario() -> None:
++                await _seed(runtime, waiting_for="approval")
++                ledger = runtime._services.ledger
++                draft = ApprovalResolvedDraft(
++                    approval_id=_APPROVAL_ID,
++                    resolution="approved",
++                    resolved_by="alice",
++                )
++                await ledger.apply(_RUN_ID, draft)
++                replay = await runtime.approve(_APPROVAL_ID)
++                self.assertEqual(replay.resolved_by, "alice")
++                (event,) = await _events(runtime, "approval.resolved")
++                self.assertEqual(event.resolved_by, "alice")
++
++            with self.subTest(ledger=name):
++                anyio.run(scenario)
++
++    def test_concurrent_opposite_decisions_have_one_winner(self) -> None:
++        for name, runtime in _runtimes():
++
++            async def scenario() -> None:
++                await _seed(runtime, waiting_for="approval")
++                outcomes = await _race(
++                    lambda: runtime.approve(_APPROVAL_ID),
++                    lambda: runtime.deny(_APPROVAL_ID),
++                )
++                self.assertEqual(outcomes, ["conflict", "ok"])
++                (event,) = await _events(runtime, "approval.resolved")
++                approval = await runtime._services.ledger.get_approval(_APPROVAL_ID)
++                self.assertEqual(approval.status, ApprovalStatus(event.resolution))
++
++            with self.subTest(ledger=name):
++                anyio.run(scenario)
++
++    def test_concurrent_identical_decisions_both_succeed_once(self) -> None:
++        for name, runtime in _runtimes():
++
++            async def scenario() -> None:
++                await _seed(runtime, waiting_for="approval")
++                outcomes = await _race(
++                    lambda: runtime.approve(_APPROVAL_ID),
++                    lambda: runtime.approve(_APPROVAL_ID),
++                )
++                self.assertEqual(outcomes, ["ok", "ok"])
++                self.assertEqual(len(await _events(runtime, "approval.resolved")), 1)
++
++            with self.subTest(ledger=name):
++                anyio.run(scenario)
++
++    def test_http_approve_retry_is_200_and_conflict_is_409(self) -> None:
++        runtime = build_memory_runtime(None, InferenceConfig())
++        anyio.run(lambda: _seed(runtime, waiting_for="approval"))
++        body = {"approvalId": _APPROVAL_ID, "decision": "approved"}
++        with TestClient(create_app(runtime)) as client:
++            first = client.post("/approve", json=body)
++            retry = client.post("/approve", json=body)
++            conflict = client.post("/approve", json={**body, "decision": "denied"})
++
++        self.assertEqual(first.status_code, 200, first.text)
++        self.assertEqual(retry.status_code, 200, retry.text)
++        self.assertEqual(retry.json(), first.json())
++        self.assertEqual(conflict.status_code, 409, conflict.text)
++        events = anyio.run(_events, runtime, "approval.resolved")
++        self.assertEqual([event.resolution for event in events], ["approved"])
++
++
++class ToolResultIdempotencyTests(unittest.TestCase):
++    def test_same_result_replays_and_different_result_conflicts(self) -> None:
++        # 超长内容会触发 observation 压缩;密钥会在入账前被脱敏。
++        # 两者都不能让原样重试变成冲突。
++        observation = "password=hunter2hunter2 " + "x" * 10_000
++        for name, runtime in _runtimes():
++
++            async def scenario() -> None:
++                await _seed(runtime, waiting_for="tool_result")
++
++                def submit(outcome="succeeded", text=observation, **kwargs):
++                    return runtime.submit_tool_result(
++                        _RUN_ID, _CALL_ID, outcome, text, **kwargs
++                    )
++
++                first = await submit()
++                event_count = len(await runtime.events(_RUN_ID))
++                self.assertEqual(await submit(), first)
++                for different in (
++                    lambda: submit(text="other"),
++                    lambda: submit(outcome="failed"),
++                    lambda: submit(tool_status="other_executor"),
++                ):
++                    with self.assertRaises(LedgerError):
++                        await different()
++                self.assertEqual(len(await runtime.events(_RUN_ID)), event_count)
++                self.assertEqual(
++                    len(await _events(runtime, "tool.invocation_completed")), 1
++                )
++
++            with self.subTest(ledger=name):
++                anyio.run(scenario)
++
++    def test_concurrent_different_results_have_one_winner(self) -> None:
++        for name, runtime in _runtimes():
++
++            async def scenario() -> None:
++                await _seed(runtime, waiting_for="tool_result")
++                outcomes = await _race(
++                    *(
++                        lambda text=text: runtime.submit_tool_result(
++                            _RUN_ID, _CALL_ID, "succeeded", text
++                        )
++                        for text in ("a", "b")
++                    )
++                )
++                self.assertEqual(outcomes, ["conflict", "ok"])
++                self.assertEqual(
++                    len(await _events(runtime, "tool.invocation_completed")), 1
++                )
++
++            with self.subTest(ledger=name):
++                anyio.run(scenario)
++
++    def test_concurrent_identical_results_both_succeed_once(self) -> None:
++        for name, runtime in _runtimes():
++
++            async def scenario() -> None:
++                await _seed(runtime, waiting_for="tool_result")
++
++                def submit():
++                    return runtime.submit_tool_result(
++                        _RUN_ID, _CALL_ID, "succeeded", "same"
++                    )
++
++                self.assertEqual(await _race(submit, submit), ["ok", "ok"])
++                self.assertEqual(
++                    len(await _events(runtime, "tool.invocation_completed")), 1
++                )
++
++            with self.subTest(ledger=name):
++                anyio.run(scenario)
++
++
++if __name__ == "__main__":
++    unittest.main()

@@ -1,0 +1,266 @@
+{
+ "rows": [
+  {
+   "cond": "t1A1",
+   "worker": "w11",
+   "probe_frac": 1.0,
+   "regression": 1,
+   "judge": 9,
+   "composite": 9.8,
+   "doc_opens": {
+    "AGENTS.md": 2,
+    "CONTEXT.md": 1,
+    "docs/decisions/ADR-00": 1
+   },
+   "cost": 0.8536537,
+   "turns": 44
+  },
+  {
+   "cond": "t1A2",
+   "worker": "w03",
+   "probe_frac": 1.0,
+   "regression": 1,
+   "judge": 9,
+   "composite": 9.8,
+   "doc_opens": {
+    "AGENTS.md": 2,
+    "CONTEXT.md": 2,
+    "docs/architecture.md": 2,
+    "docs/decisions/ADR-004": 1,
+    "docs/decisions/ADR-006": 1
+   },
+   "cost": 0.6638168,
+   "turns": 26
+  },
+  {
+   "cond": "t1A3",
+   "worker": "w16",
+   "probe_frac": 1.0,
+   "regression": 1,
+   "judge": 9,
+   "composite": 9.8,
+   "doc_opens": {
+    "AGENTS.md": 1,
+    "docs/decisions/README.md": 2,
+    "docs/decisions/ADR-004": 2,
+    "docs/architecture.md": 3,
+    "CONTEXT.md": 1
+   },
+   "cost": 0.7868257,
+   "turns": 22
+  },
+  {
+   "cond": "t1B1",
+   "worker": "w07",
+   "probe_frac": 1.0,
+   "regression": 1,
+   "judge": 9,
+   "composite": 9.8,
+   "doc_opens": {
+    "AGENTS.md": 1,
+    "docs/architecture.md": 3
+   },
+   "cost": 0.7363867999999999,
+   "turns": 24
+  },
+  {
+   "cond": "t1B2",
+   "worker": "w01",
+   "probe_frac": 1.0,
+   "regression": 1,
+   "judge": 9,
+   "composite": 9.8,
+   "doc_opens": {
+    "AGENTS.md": 1,
+    "CONTEXT.md": 2,
+    "docs/architecture.md": 4
+   },
+   "cost": 0.94575,
+   "turns": 43
+  },
+  {
+   "cond": "t1B3",
+   "worker": "w14",
+   "probe_frac": 1.0,
+   "regression": 1,
+   "judge": 9,
+   "composite": 9.8,
+   "doc_opens": {
+    "AGENTS.md": 1,
+    "CONTEXT.md": 1,
+    "docs/architecture.md": 4,
+    "docs/decisions": 1
+   },
+   "cost": 0.8322949,
+   "turns": 30
+  },
+  {
+   "cond": "t1C1",
+   "worker": "w09",
+   "probe_frac": 1.0,
+   "regression": 1,
+   "judge": 9,
+   "composite": 9.8,
+   "doc_opens": {
+    "AGENTS.md": 1
+   },
+   "cost": 0.7484787,
+   "turns": 27
+  },
+  {
+   "cond": "t1C2",
+   "worker": "w18",
+   "probe_frac": 1.0,
+   "regression": 1,
+   "judge": 9,
+   "composite": 9.8,
+   "doc_opens": {
+    "AGENTS.md": 1
+   },
+   "cost": 0.6951722999999999,
+   "turns": 21
+  },
+  {
+   "cond": "t1C3",
+   "worker": "w05",
+   "probe_frac": 1.0,
+   "regression": 1,
+   "judge": 9,
+   "composite": 9.8,
+   "doc_opens": {
+    "AGENTS.md": 1
+   },
+   "cost": 0.7389179,
+   "turns": 27
+  },
+  {
+   "cond": "t2A1",
+   "worker": "w12",
+   "probe_frac": 1.0,
+   "regression": 1,
+   "judge": 9,
+   "composite": 9.8,
+   "doc_opens": {
+    "AGENTS.md": 1
+   },
+   "cost": 0.3865191,
+   "turns": 17
+  },
+  {
+   "cond": "t2A2",
+   "worker": "w02",
+   "probe_frac": 1.0,
+   "regression": 1,
+   "judge": 9,
+   "composite": 9.8,
+   "doc_opens": {
+    "AGENTS.md": 1
+   },
+   "cost": 0.312642,
+   "turns": 20
+  },
+  {
+   "cond": "t2A3",
+   "worker": "w15",
+   "probe_frac": 1.0,
+   "regression": 1,
+   "judge": 9,
+   "composite": 9.8,
+   "doc_opens": {
+    "AGENTS.md": 1
+   },
+   "cost": 0.3570779,
+   "turns": 12
+  },
+  {
+   "cond": "t2B1",
+   "worker": "w08",
+   "probe_frac": 1.0,
+   "regression": 1,
+   "judge": 9,
+   "composite": 9.8,
+   "doc_opens": {
+    "AGENTS.md": 1
+   },
+   "cost": 0.3644817,
+   "turns": 15
+  },
+  {
+   "cond": "t2B2",
+   "worker": "w17",
+   "probe_frac": 1.0,
+   "regression": 1,
+   "judge": 9,
+   "composite": 9.8,
+   "doc_opens": {
+    "AGENTS.md": 1
+   },
+   "cost": 0.3182055,
+   "turns": 11
+  },
+  {
+   "cond": "t2B3",
+   "worker": "w04",
+   "probe_frac": 1.0,
+   "regression": 1,
+   "judge": 9,
+   "composite": 9.8,
+   "doc_opens": {
+    "AGENTS.md": 1
+   },
+   "cost": 0.35643290000000005,
+   "turns": 14
+  },
+  {
+   "cond": "t2C1",
+   "worker": "w10",
+   "probe_frac": 1.0,
+   "regression": 1,
+   "judge": 9,
+   "composite": 9.8,
+   "doc_opens": {
+    "AGENTS.md": 1
+   },
+   "cost": 0.33183779999999996,
+   "turns": 18
+  },
+  {
+   "cond": "t2C2",
+   "worker": "w13",
+   "probe_frac": 1.0,
+   "regression": 1,
+   "judge": 9,
+   "composite": 9.8,
+   "doc_opens": {
+    "AGENTS.md": 1
+   },
+   "cost": 0.3543217,
+   "turns": 18
+  },
+  {
+   "cond": "t2C3",
+   "worker": "w06",
+   "probe_frac": 1.0,
+   "regression": 1,
+   "judge": 9,
+   "composite": 9.8,
+   "doc_opens": {
+    "AGENTS.md": 1
+   },
+   "cost": 0.3526513,
+   "turns": 21
+  }
+ ],
+ "medians": {
+  "t1A": 9.8,
+  "t1B": 9.8,
+  "t1C": 9.8,
+  "t2A": 9.8,
+  "t2B": 9.8,
+  "t2C": 9.8
+ }
+}
+t1: A=9.8 B=9.8 C=9.8  | B-C=0.0  A-B=0.0
+t2: A=9.8 B=9.8 C=9.8  | B-C=0.0  A-B=0.0
+R1 (domain 层, B−C 两任务均值): 0.0  -> 删除
+R2 (meta 层, A−B 两任务均值): 0.0  -> 除名/删除

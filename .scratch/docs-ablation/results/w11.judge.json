@@ -1,0 +1,1 @@
+{"worker": "w11", "judge": 9, "reason": "修复落在 runtime 的 _resolve_approval/submit_tool_result 层，依赖 ledger 原子拒绝后回读比对，实现 first-writer-wins，并且比较的是脱敏后的内容；HTTP 层补上了 /approve 的 409 映射和 JSON 键序规范化，两条路径都覆盖到；旧的重复提交返回 409 的测试被正确改成 200 加冲突用例；新增测试在 memory 和 sqlite 两种 ledger 上断言了幂等、冲突、唯一事件和并发语义；扣分点是把 redact 提升进 Protocol、按事件线性扫描比对结果，以及 README 改动，这几处略超出最小改动。"}

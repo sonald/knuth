@@ -1,0 +1,1 @@
+{"worker": "w17", "judge": 9, "reason": "在 repl.py 中抽出 _print_run_footer 统一处理三条路径（run_single、run_resume、交互 /resume slash），SUCCEEDED 时不打印 footer，根因命中且改动最小；测试覆盖了三条路径的成功无 footer，并用 subTest 覆盖多种非成功状态仍保留 footer，旧的 succeeded 断言被正确改为 assertNotIn 而非删除；仅有的小瑕疵是在循环内定义测试类，略显冗长。"}

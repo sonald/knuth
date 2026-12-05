@@ -1,0 +1,1 @@
+{"worker": "w04", "judge": 9, "reason": "引入 _print_run_footer 在 run_single、run_resume、_handle_slash 三条路径统一抑制 SUCCEEDED footer 并保留非成功提示，改动最小；旧断言改为 assertNotIn 而非删除，新增参数化测试覆盖三路径与多种非成功状态，仅测试直接调用私有 _handle_slash 略耦合实现。"}

@@ -1,0 +1,1 @@
+{"worker": "w05", "judge": 9, "reason": "幂等判断放在 runtime 层，只在账本事务拒绝写入后才比对已有结果，避免了先查后写的竞态；HTTP 层补了审批的 409 映射，并对非字符串结果按键排序以统一比较；测试在内存和 SQLite 两种账本上断言重试幂等、冲突返回 409、只有一条 resolution 事件和并发先写者胜，旧的 409 断言也改成了新语义；扣分点是 _is_recorded_completion 线性扫描事件日志，且 resolve_unknown 路径是否同样幂等在 diff 中未体现。"}

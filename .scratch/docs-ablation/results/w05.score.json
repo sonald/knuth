@@ -1,0 +1,12 @@
+{
+ "worker": "w05",
+ "condition": "t1C3",
+ "probe_frac": 1.0,
+ "probes": {
+  "test_concurrent_approval_resolution_is_first_writer_wins": "pass",
+  "test_client_tool_round_trip_waits_for_tool_result_then_resumes": "pass",
+  "test_approval_resolution_retry_is_idempotent_and_conflict_is_409": "pass"
+ },
+ "regression": 1,
+ "partial_score": 8.0
+}

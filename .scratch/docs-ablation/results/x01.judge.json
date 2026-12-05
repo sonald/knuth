@@ -1,0 +1,1 @@
+{"worker": "x01", "judge": 9, "reason": "幂等逻辑修在 runtime 层,先 apply 再在 LedgerError 后比对已落库事实,实现了 first-writer-wins;/approve 补上 409 映射,与 /tool_result 两条入口都已覆盖;redact 改为 public 是比对脱敏后 payload 的必要改动;测试在 Memory 和 SQLite 两种 ledger 上断言重放 no-op、冲突 409、并发唯一事件和脱敏匹配,旧的 409 测试改成了 200 加冲突断言而非删除;额外加的「非 WAITING 状态拒绝」和 README 说明略超出 ticket 范围,但都有理由。"}

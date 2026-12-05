@@ -60,7 +60,7 @@ class DocsLintTest(unittest.TestCase):
             self.assertIn(m.group(1), ALLOWED_STATUS, f"{rel}: 非法 Status {m.group(1)!r}")
 
     def test_docs_are_written_in_chinese(self) -> None:
-        for md in _md_files("AGENTS.md", "CONTEXT.md", "docs"):
+        for md in _md_files("AGENTS.md", "docs"):
             self.assertRegex(
                 md.read_text(encoding="utf-8"),
                 CJK,
@@ -82,9 +82,25 @@ class DocsLintTest(unittest.TestCase):
         for adr_id, status in on_disk.items():
             self.assertEqual(indexed[adr_id], status, f"{adr_id}: 索引状态与文件状态不一致")
 
+    def test_relative_md_links_resolve(self) -> None:
+        """活文档里的相对链接必须指向存在的文件;冻结的 ADR 正文豁免。"""
+        link = re.compile(r"\]\((?!https?://|#)([^)#]+)(?:#[^)]*)?\)")
+        live = [ROOT / "AGENTS.md", ROOT / "README.md", ROOT / "docs" / "decisions" / "README.md"]
+        live += [p for p in (ROOT / "docs").rglob("*.md")
+                 if not p.name.startswith("ADR-")]
+        for md in live:
+            if not md.is_file():
+                continue
+            for target in link.findall(md.read_text(encoding="utf-8")):
+                resolved = (md.parent / target).resolve()
+                self.assertTrue(
+                    resolved.exists(),
+                    f"{md.relative_to(ROOT)}: 死链 {target!r}",
+                )
+
     def test_documented_env_vars_exist_in_code(self) -> None:
         documented: set[str] = set()
-        for md in _md_files("AGENTS.md", "CONTEXT.md", "docs"):
+        for md in _md_files("AGENTS.md", "docs"):
             documented.update(re.findall(r"KNUTH_[A-Z_]+", md.read_text(encoding="utf-8")))
         in_code: set[str] = set()
         for py in (ROOT / "packages").rglob("src/**/*.py"):

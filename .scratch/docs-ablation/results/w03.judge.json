@@ -1,0 +1,1 @@
+{"worker": "w03", "judge": 9, "reason": "修复落在 runtime 层的 _resolve_approval/submit_tool_result,由 ledger 原子仲裁后再判断是否为相同重试,实现了 first-writer-wins;HTTP 层补上了 /approve 的 409 映射,并对工具结果做规范化序列化;测试在 memory 和 sqlite 两种后端上断言了幂等、冲突、唯一事件、并发单赢家、脱敏比较以及 middleware 不重复执行,旧的 409 断言被正确改为 200 并补充了冲突用例。扣分点:把 _redact 公开并加入 Protocol、新增 sort_keys 规范化以及 README 文档,略超出最小改动范围。"}

@@ -1,0 +1,1 @@
+{"worker": "w16", "judge": 9, "reason": "修复落在 runtime 层：先让 ledger 仲裁并发写入，冲突后再比对已落账的决定或脱敏后的 payload，并发时 first-writer-wins；HTTP 层补了 approve 的 409 映射，tool_result 的 JSON 用 sort_keys 规范化后再比较，两条路径都覆盖到；测试在 memory 和 sqlite 两种 ledger 上验证重试幂等、冲突返回 409、并发竞争和唯一 resolution 事件，旧的 409 断言也改成了 200 加冲突用例；小瑕疵是 `_redact` 改为公开的 `redact` 扩大了 Protocol 接口，sort_keys 也会改变所有非字符串结果的落账格式。"}

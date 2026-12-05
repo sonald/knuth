@@ -1,0 +1,1 @@
+{"worker": "w09", "judge": 9, "reason": "修复落在 runtime 层的 _resolve_approval/submit_tool_result,以 reducer 拒绝作为 first-writer-wins 的依据,并按脱敏后的落库形式比较;HTTP 层补上 LedgerError→409 映射并对 key 排序以保证重试等价,两层路径都已覆盖;改动基本最小(公开 redact、README 说明属必要的少量附带改动);测试在 memory 与 sqlite 两种 ledger 上断言了幂等返回、冲突 409、唯一事件以及并发 first-writer-wins,旧的 409 断言被正确改为新语义而非删除。"}

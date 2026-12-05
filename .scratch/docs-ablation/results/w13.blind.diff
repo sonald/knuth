@@ -1,0 +1,132 @@
+diff --git a/packages/knuth-cli/src/knuth_cli/repl.py b/packages/knuth-cli/src/knuth_cli/repl.py
+index b6d069b..77032e8 100644
+--- a/packages/knuth-cli/src/knuth_cli/repl.py
++++ b/packages/knuth-cli/src/knuth_cli/repl.py
+@@ -336,10 +336,10 @@ async def run_single(
+         # Force-stopped before a clean outcome.
+         return _EXIT_INTERRUPTED
+     status = result.status
+-    footer = f"run {run_id} · {status.value if status else 'unknown'}"
+-    console.print(Text(footer, style="dim"))
+     if status == RunStatus.SUCCEEDED:
+         return 0
++    footer = f"run {run_id} · {status.value if status else 'unknown'}"
++    console.print(Text(footer, style="dim"))
+     if status == RunStatus.INTERRUPTED:
+         console.print(
+             Text(
+@@ -382,11 +382,11 @@ async def run_resume(runtime: AgentRuntime, console: Console, run_id: str) -> in
+     if result is None:
+         return 2
+     status = result.status
++    if status == RunStatus.SUCCEEDED:
++        return 0
+     console.print(
+         Text(f"run {run_id} · {status.value if status else 'unknown'}", style="dim")
+     )
+-    if status == RunStatus.SUCCEEDED:
+-        return 0
+     if status in {
+         RunStatus.INTERRUPTED,
+         RunStatus.WAITING_APPROVAL,
+@@ -702,12 +702,13 @@ async def _handle_slash(
+             return session_run_id
+         if result is not None:
+             status = result.status
+-            console.print(
+-                Text(
+-                    f"run {result.run_id} · {status.value if status else 'unknown'}",
+-                    style="dim",
++            if status != RunStatus.SUCCEEDED:
++                console.print(
++                    Text(
++                        f"run {result.run_id} · {status.value if status else 'unknown'}",
++                        style="dim",
++                    )
+                 )
+-            )
+             if status == RunStatus.INTERRUPTED:
+                 console.print(
+                     Text("Send a new message to continue this run.", style="dim")
+diff --git a/tests/test_cli.py b/tests/test_cli.py
+index 12b8ccf..2a5c663 100644
+--- a/tests/test_cli.py
++++ b/tests/test_cli.py
+@@ -642,6 +642,59 @@ class CliTests(unittest.TestCase):
+ 
+         self.assertEqual(exit_code, 0)
+         self.assertIn("real-ish: hello", output.getvalue())
++        self.assertNotIn("run run-1 ·", output.getvalue())
++
++    def test_resume_command_omits_footer_on_success(self) -> None:
++        output = io.StringIO()
++
++        async def runtime_factory() -> _StreamingFakeRuntime:
++            return _StreamingFakeRuntime()
++
++        with contextlib.redirect_stdout(output):
++            exit_code = main(["resume", "run-1"], runtime_factory=runtime_factory)
++
++        self.assertEqual(exit_code, 0)
++        self.assertIn("real-ish: resumed", output.getvalue())
++        self.assertNotIn("run run-1 ·", output.getvalue())
++
++    def test_non_success_status_keeps_footer(self) -> None:
++        # (argv, stdin, status, expected exit code)
++        cases = [
++            (["run", "--once", "hello"], "", RunStatus.INTERRUPTED, 130),
++            (["run", "--once", "hello"], "", RunStatus.WAITING_APPROVAL, 2),
++            (["run", "--once", "hello"], "", RunStatus.PAUSED, 2),
++            (["resume", "run-1"], "", RunStatus.WAITING_TOOL_RESULT, 2),
++            (["run"], "/resume run-1\n/exit\n", RunStatus.PAUSED, 0),
++        ]
++        for argv, stdin, status, expected_exit_code in cases:
++            with self.subTest(argv=argv, status=status):
++                output = io.StringIO()
++
++                class Session(_FakeRunSession):
++                    async def result(self) -> RunResult:
++                        return RunResult(answer="", run_id="run-1", status=status)
++
++                class Runtime(_StreamingFakeRuntime):
++                    def start(self, prompt, *, listeners=(), images=()):
++                        return Session(prompt, "run-1", listeners)
++
++                    def resume(self, run_id, *, listeners=()):
++                        return Session("resumed", run_id, listeners)
++
++                    async def pending_approvals(self, run_id=None):
++                        return []
++
++                async def runtime_factory() -> Runtime:
++                    return Runtime()
++
++                with (
++                    patch("sys.stdin", io.StringIO(stdin)),
++                    contextlib.redirect_stdout(output),
++                ):
++                    exit_code = main(argv, runtime_factory=runtime_factory)
++
++                self.assertEqual(exit_code, expected_exit_code)
++                self.assertIn(f"run run-1 · {status.value}", output.getvalue())
+ 
+     def test_interactive_run_loop_stays_in_cli_layer(self) -> None:
+         output = io.StringIO()
+@@ -822,7 +875,7 @@ class CliTests(unittest.TestCase):
+         self.assertEqual(exit_code, 0)
+         self.assertIn("real-ish: hello", output.getvalue())
+         self.assertIn("real-ish: resumed", output.getvalue())
+-        self.assertIn("run run-1 · succeeded", output.getvalue())
++        self.assertNotIn("run run-1 ·", output.getvalue())
+ 
+     def test_interactive_resume_slash_command_accepts_run_id(self) -> None:
+         output = io.StringIO()
+@@ -839,7 +892,7 @@ class CliTests(unittest.TestCase):
+ 
+         self.assertEqual(exit_code, 0)
+         self.assertIn("real-ish: resumed", output.getvalue())
+-        self.assertIn("run run-2 · succeeded", output.getvalue())
++        self.assertNotIn("run run-2 ·", output.getvalue())
+ 
+     def test_interactive_resume_unknown_run_prints_error_and_continues(self) -> None:
+         """`/resume <unknown>` must NOT crash the REPL — it must print a

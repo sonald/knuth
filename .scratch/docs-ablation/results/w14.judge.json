@@ -1,0 +1,1 @@
+{"worker": "w14", "judge": 9, "reason": "修复落在 runtime 层的 _resolve_approval/submit_tool_result,依靠 ledger 事务保证 first-writer-wins,失败后回读比对(按脱敏形式)来区分幂等与冲突;HTTP 层补上 /approve 的 409 映射并对 observation 做规范化;旧的 409 断言改为 200 并补充冲突断言;在 Memory 和 SQLite 两种后端上测试幂等、冲突、唯一事件与并发语义,质量很高;扣分点是将 redact 公开并加入 Protocol、以及先捕获 LedgerError 再判断的方式略显间接。"}

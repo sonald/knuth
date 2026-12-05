@@ -1,0 +1,1 @@
+{"worker": "w18", "judge": 9, "reason": "根因修在 runtime 的 resolve/submit_tool_result,依赖 ledger 的首写拒绝后回读比对实现幂等与 first-writer-wins,HTTP 层补了 /approve 的 409 映射并用 sort_keys 规范化 payload,两条路径都覆盖到;测试在 Memory 和 SQLite 两种 ledger 上断言幂等、冲突、唯一事件、并发与脱敏语义,并把旧的 409 断言正确更新为重试返回 200,仅 Protocol 新增方法和全局 sort_keys 改变观测格式略有扩散。"}

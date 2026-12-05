@@ -1,0 +1,1 @@
+{"worker": "x04", "judge": 8, "reason": "根因修在 runtime 层的 _resolve_approval / submit_tool_result,HTTP 层补上 approve 的 LedgerError→409;审批与工具结果两条路径都覆盖,并发靠重读已落库状态实现 first-writer-wins;测试按语义断言幂等、冲突和唯一事件,覆盖 Memory 与 SQLite 两种 ledger、并发和脱敏比较,旧的 409 断言也正确改为 200;扣分在于夹带了超出 ticket 的改动:checkpoint 失败被吞掉只记 warning、observation 序列化改为 sort_keys(改变了首次落库格式)、redact 提升为公开协议方法,最小性略受影响。"}

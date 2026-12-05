@@ -94,8 +94,8 @@ Agent，但不能直接访问文件、shell、网络或环境变量；这些能�
 | `knuth-agui` | `knuth_agui` | 把已有 `AgentRuntime` 暴露成 AG-UI 服务。 |
 | `knuth-im` | `knuth_im` | 装配 Web/IM 场景需要的 runtime，并启动后端。 |
 
-开发者先读 [当前架构](docs/architecture.md) 和 [领域词汇](CONTEXT.md)；需要了解设计原因时，
-通过 [ADR 索引](docs/decisions/README.md) 选择相关决策，不必遍历全部历史文档。
+现行行为以当前代码与测试（`tests/`）为准；需要了解设计原因时，通过
+[ADR 索引](docs/decisions/README.md) 选择相关历史决策，不必遍历全部文档。
 
 ## 安装与配置
 

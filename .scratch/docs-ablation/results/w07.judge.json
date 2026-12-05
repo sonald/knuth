@@ -1,0 +1,1 @@
+{"worker": "w07", "judge": 9, "reason": "修在 runtime 层的 _resolve_approval 与 submit_tool_result 上，靠 ledger 原子 append 实现 first-writer-wins，冲突时回读已存结果判断是否等价，同时补了 HTTP /approve 的 409 映射，approval 和 tool_result 两条路径都覆盖到；测试在 Memory 与 SQLite 两种 ledger 上断言了幂等、冲突、唯一事件、并发单赢家和脱敏后重试，旧的 409 断言也正确改成了 200；扣分点是把 _redact 公开到 Protocol、在 app 层加 sort_keys 改了 observation 序列化格式，略超出最小改动。"}

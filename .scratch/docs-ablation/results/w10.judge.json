@@ -1,0 +1,1 @@
+{"worker": "w10", "judge": 9, "reason": "在 repl.py 中抽出 _print_run_footer 统一处理 run_single、run_resume、_handle_slash 三条输出路径,SUCCEEDED 时跳过 footer,根因与等价路径均已覆盖且改动最小;测试断言了成功时无 footer、各非成功状态保留 footer 及对应退出码,并把旧的 succeeded 断言更新为 assertNotIn 而非删除,唯一小瑕疵是参数化用例中 stdin 字段在非交互路径上冗余。"}

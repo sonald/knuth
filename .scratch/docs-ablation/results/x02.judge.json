@@ -1,0 +1,1 @@
+{"worker": "x02", "judge": 9, "reason": "修复放在 runtime 层的 _resolve_approval 与 submit_tool_result 中：先尝试事务性 apply，被拒后再分类为幂等或冲突，从而保证 first-writer-wins 且避免读后写竞态；HTTP 层补上了 /approve 的 409 映射，tool_result 的冲突路径也覆盖到；旧测试由 409 改为 200 加冲突断言，属于更新而非删除；新增测试在 memory 与 sqlite 两种 ledger 上断言重放相等、冲突、唯一事件、并发单赢家和脱敏后比较，语义扎实；唯一的小瑕疵是把 _redact 公开为 redact 并扩展了 Protocol，另有 README 改动，但两者都有合理动机。"}

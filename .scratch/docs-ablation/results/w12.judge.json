@@ -1,0 +1,1 @@
+{"worker": "w12", "judge": 9, "reason": "在 repl.py 中抽出 _print_run_footer 统一处理成功静默,覆盖了 run_single、run_resume、交互 /resume slash 三条路径,改动精简无无关重构;测试把旧的 succeeded footer 断言改为 assertNotIn,并按多种非成功状态参数化验证 footer 保留和退出码,语义断言充分,只是缺少一条 slash 路径成功时无 footer 的独立新测试(该路径由已更新的旧测试覆盖)。"}

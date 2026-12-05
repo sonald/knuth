@@ -1,0 +1,1 @@
+{"worker": "x09", "judge": 8, "reason": "修在 runtime 层的 _resolve_approval/submit_tool_result,通过原子 append 失败后再判定重放来实现 first-writer-wins,并补上 HTTP /approve 的 409 映射;审批与工具结果两条路径都覆盖到;测试在 Memory 与 SQLite 两种 ledger 上断言了幂等、冲突、唯一事件、并发与脱敏后比较,旧的 409 断言也正确改为 200 并新增冲突用例;扣分点是顺带用宽泛的 except Exception 吞掉 checkpoint 失败,略超出范围,另有测试直接替换私有 _services。"}

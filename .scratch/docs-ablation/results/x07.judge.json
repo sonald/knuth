@@ -1,0 +1,1 @@
+{"worker": "x07", "judge": 8, "reason": "修复落在 runtime 层的 _resolve_approval 与 submit_tool_result:等账本事务拒绝追加后再读取已提交的决议,判断是幂等重放还是冲突,满足 first-writer-wins;HTTP 层补上了 /approve 的 409 映射;测试在 Memory 与 SQLite 两种账本上断言幂等、冲突、唯一事件和并发行为,旧测试中 409 的期望被正确改为 200 并补了冲突用例。扣分点:redact 被提升为 Protocol 公开方法并附带 README 改动,略超出最小范围;同为决议入口的 resolve_unknown 未见覆盖;宽泛捕获 LedgerError 后线性扫描事件做比较,对其他错误来源的区分不够严谨。"}

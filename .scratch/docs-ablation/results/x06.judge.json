@@ -1,0 +1,1 @@
+{"worker": "x06", "judge": 9, "reason": "修复落在 runtime 层的 _resolve_approval/submit_tool_result,依据冲突后的已提交事实做幂等判断，实现 first-writer-wins;HTTP 层把 /approve 的 LedgerError 映射为 409,审批和工具结果两条路径都覆盖到;测试覆盖重试幂等、冲突 409、事件唯一、并发和脱敏比较，并把旧的 409 断言正确改成 200 加冲突用例;小瑕疵有三点：把 _redact 公开化、新增 WAITING 状态校验、补充 README,略超最小范围，且 resolve_unknown 路径未明确验证。"}

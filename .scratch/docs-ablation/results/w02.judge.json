@@ -1,0 +1,1 @@
+{"worker": "w02", "judge": 9, "reason": "提取 `_print_run_footer` 统一处理 run/resume/slash 三条路径，只在 SUCCEEDED 时省略 footer，改动集中且最小；旧测试改为断言无 footer 而没有删除，并新增成功无 footer、非成功保留 footer 的语义测试，slash 路径也有覆盖。扣分点：`assertNotIn(\"succeeded\")` 略显宽泛，slash 路径缺少非成功状态的专门用例。"}

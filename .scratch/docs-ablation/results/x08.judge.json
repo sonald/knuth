@@ -1,0 +1,1 @@
+{"worker": "x08", "judge": 9, "reason": "修复落在 runtime 的 _resolve_approval/submit_tool_result 根因层并同步补齐 /approve 的 409 映射,approve/deny/tool_result 及并发 first-writer-wins 全部覆盖,redact 公开化理由充分、改动基本最小,新测试在 memory 与 sqlite 两种 ledger 上断言幂等、冲突、单事件与并发语义,旧的 409 测试也被正确改为 200 加冲突用例;小瑕疵是重放比对需要扫描全部事件,README 改动也略超出必要范围。"}

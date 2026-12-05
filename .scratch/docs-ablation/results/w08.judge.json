@@ -1,0 +1,1 @@
+{"worker": "w08", "judge": 9, "reason": "提取 `_print_run_footer` 在单一位置按 SUCCEEDED 跳过 footer,覆盖了 run、resume 和 slash 三条路径,改动最小;测试把旧的 succeeded footer 断言改为 assertNotIn 而不是删除,并对四种非成功状态在三条路径上做了参数化,验证 footer 仍保留和退出码正确,只有测试桩略显冗余这一小瑕疵。"}

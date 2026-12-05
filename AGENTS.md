@@ -1,20 +1,17 @@
 # AGENTS
 
 - uv 工程。测试：`uv run --group dev python -m unittest discover tests`
-- 所有文档用中文编写（由 `tests/test_docs_lint.py` 检查，仓库约定的权威版本在该文件）。
+- 所有文档用中文编写；仓库机器约定（文档语言、issue 布局、包边界、死链、ADR 索引
+  一致性）以 `tests/test_docs_lint.py` 为权威。
+- Issues/PRD 是 `.scratch/<feature-slug>/` 下的本地 Markdown（`Status:` 允许值见 lint
+  的 `ALLOWED_STATUS`；讨论追加在文件末尾 `## Comments` 下）。
 
-## 领域文档
+## 领域判断（自动检查覆盖不了的）
 
-Single-context repo：先读 `CONTEXT.md` 与 `docs/architecture.md`，再按
-`docs/decisions/README.md` 只挑与改动相关的 Accepted ADR，不要遍历全部 ADR。
-冲突时：当前代码与测试 > Accepted ADR > 描述性文档；发现冲突要指出，不要静默取舍。
-输出领域概念用 `CONTEXT.md` 的名称；缺词先指出缺口，不要顺手造新实体。
-
-## Issue tracker
-
-Issues/PRD 是本地 Markdown：`.scratch/<feature-slug>/PRD.md` 与
-`.scratch/<feature-slug>/issues/<NN>-<slug>.md`（`Status:` 行必填，允许值见
-`tests/test_docs_lint.py` 的 `ALLOWED_STATUS`）。讨论追加在文件末尾 `## Comments` 下。
+- 冲突时以当前代码与测试为准；`docs/decisions/` 是历史决策记录（"为什么"），不是
+  现行规范。
+- 以下未实现，不要当作可用 API：通用 BlockingHook/HookPoint 框架、daemon/worker
+  lease 与跨进程 live-session 接管、workflow IR/rollback、多租户与远程 artifact backend。
 
 ## IM desktop app 构建
 

@@ -1,0 +1,1 @@
+{"worker": "w06", "judge": 9, "reason": "在 repl.py 中抽出 `_print_run_footer` 统一处理 SUCCEEDED 不打印 footer,run_single、run_resume、交互 slash 三条路径都已改到,改动最小;测试覆盖三条路径的成功无 footer 与非成功保留 footer,旧断言改为 assertNotIn 而非删除,小瑕疵是部分 hint 为空字符串导致 assertIn 恒真、slash 非成功只测了 PAUSED。"}

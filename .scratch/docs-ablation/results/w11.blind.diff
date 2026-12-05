@@ -1,0 +1,442 @@
+diff --git a/packages/knuth-agui/README.md b/packages/knuth-agui/README.md
+index 5e436a8..70ea408 100644
+--- a/packages/knuth-agui/README.md
++++ b/packages/knuth-agui/README.md
+@@ -26,6 +26,10 @@ AgentRuntime
+ - `POST /approve`：解决审批，调用方随后打开/附着 `/agent`
+ - `POST /tool_result`：记录 client-tool result，调用方随后继续 `/agent`
+ 
++`/approve` 与 `/tool_result` 可安全重试，先写入者胜出：重复提交相同决定或相同结果
++（outcome 与 observation 一致，JSON 对象不计键顺序）返回 200 和当前记录，不追加事件；
++提交不同的决定或结果返回 409。结果比较基于脱敏后的内容。
++
+ SSE 断开只取消订阅，不终止 live invocation。生命周期语义见
+ [ADR-013](../../docs/decisions/ADR-013-agui-live-invocation-lifecycle.md)。
+ 
+diff --git a/packages/knuth-agui/src/knuth_agui/app.py b/packages/knuth-agui/src/knuth_agui/app.py
+index 9b8d412..23785a5 100644
+--- a/packages/knuth-agui/src/knuth_agui/app.py
++++ b/packages/knuth-agui/src/knuth_agui/app.py
+@@ -298,7 +298,9 @@ def _tool_result_observation(body: dict[str, Any]) -> str:
+ 
+     if isinstance(value, str):
+         return value
+-    return json.dumps(value, ensure_ascii=False, default=str)
++    # Sorted keys make the observation canonical: a retry that serializes the
++    # same payload in another key order is still the same result.
++    return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+ 
+ 
+ def _is_authorized(request: Request, auth_token: str) -> bool:
+@@ -599,6 +601,8 @@ def create_app(
+             )
+         except KeyError as exc:
+             raise HTTPException(status_code=404, detail="approval not found") from exc
++        except LedgerError as exc:
++            raise HTTPException(status_code=409, detail=str(exc)) from exc
+         return approval.model_dump(mode="json", by_alias=True)
+ 
+     @app.get("/threads/{thread_id}/artifacts/{artifact_id}")
+diff --git a/packages/knuth-runtime/src/knuth_runtime/agent.py b/packages/knuth-runtime/src/knuth_runtime/agent.py
+index b4113b9..a6c9460 100644
+--- a/packages/knuth-runtime/src/knuth_runtime/agent.py
++++ b/packages/knuth-runtime/src/knuth_runtime/agent.py
+@@ -149,6 +149,11 @@ class AgentRuntime:
+         )
+ 
+     async def approve(self, approval_id: str) -> Approval:
++        """Resolve a pending approval; first writer wins (same for ``deny``).
++
++        Repeating the recorded decision returns the existing approval without
++        appending. A different decision raises ``LedgerError``.
++        """
+         return await self._resolve_approval(approval_id, "approved")
+ 
+     async def deny(self, approval_id: str) -> Approval:
+@@ -159,10 +164,18 @@ class AgentRuntime:
+     ) -> Approval:
+         ledger = self._services.ledger
+         approval = await ledger.get_approval(approval_id)
+-        await ledger.apply(
+-            approval.run_id,
+-            ApprovalResolvedDraft(approval_id=approval_id, resolution=resolution),
+-        )
++        try:
++            await ledger.apply(
++                approval.run_id,
++                ApprovalResolvedDraft(approval_id=approval_id, resolution=resolution),
++            )
++        except LedgerError:
++            # The ledger rejected the write atomically. A resolution is final,
++            # so reading it back afterwards cannot race with another writer.
++            existing = await ledger.get_approval(approval_id)
++            if existing.status.value != resolution:
++                raise
++            return existing
+         return await ledger.get_approval(approval_id)
+ 
+     async def resolve_unknown(
+@@ -207,6 +220,9 @@ class AgentRuntime:
+ 
+         This only appends the observation. The caller must resume the run
+         explicitly so transport adapters do not hide control-flow ownership.
++
++        First writer wins. Repeating the recorded result returns the existing
++        invocation without appending; a different result raises ``LedgerError``.
+         """
+         ledger = self._services.ledger
+         invocation = await ledger.get_invocation(tool_call_id)
+@@ -214,19 +230,43 @@ class AgentRuntime:
+             raise KeyError(
+                 f"tool invocation {tool_call_id} does not belong to run {run_id}"
+             )
+-        await ledger.apply(
+-            run_id,
+-            ToolInvocationCompletedDraft(
+-                tool_call_id=tool_call_id,
+-                tool_name=invocation.tool_name,
+-                outcome=outcome,
+-                observation=observation,
+-                tool_status=tool_status,
+-            ),
++        draft = ToolInvocationCompletedDraft(
++            tool_call_id=tool_call_id,
++            tool_name=invocation.tool_name,
++            outcome=outcome,
++            observation=observation,
++            tool_status=tool_status,
+         )
++        try:
++            await ledger.apply(run_id, draft)
++        except LedgerError:
++            if not await self._is_recorded_completion(run_id, draft):
++                raise
++            return await ledger.get_invocation(tool_call_id)
+         await self._run_after_tool_result_committed(run_id)
+         return await ledger.get_invocation(tool_call_id)
+ 
++    async def _is_recorded_completion(
++        self, run_id: str, draft: ToolInvocationCompletedDraft
++    ) -> bool:
++        """Whether the ledger already holds exactly this completion."""
++        ledger = self._services.ledger
++        invocation = await ledger.get_invocation(draft.tool_call_id)
++        if not invocation.observation_recorded:
++            return False
++        # Stored events are redacted, so compare against the redacted draft.
++        expected = ledger.redact(draft)
++        for event in reversed(await ledger.list_events(run_id)):
++            if (
++                event.type == "tool.invocation_completed"
++                and event.tool_call_id == draft.tool_call_id
++            ):
++                return all(
++                    getattr(event, name) == getattr(expected, name)
++                    for name in ("tool_name", "outcome", "observation", "tool_status")
++                )
++        return False
++
+     async def _run_after_tool_result_committed(self, run_id: str) -> None:
+         runner = self._services.message_middleware_runner
+         if runner is None:
+diff --git a/packages/knuth-runtime/src/knuth_runtime/ledger.py b/packages/knuth-runtime/src/knuth_runtime/ledger.py
+index 983b822..66f2bda 100644
+--- a/packages/knuth-runtime/src/knuth_runtime/ledger.py
++++ b/packages/knuth-runtime/src/knuth_runtime/ledger.py
+@@ -127,6 +127,10 @@ class RunLedger(Protocol):
+     async def create_run(self, query: str, run_id: str | None = None) -> AgentRun:
+         ...
+ 
++    def redact(self, draft: DurableRuntimeEventDraft) -> DurableRuntimeEventDraft:
++        """The form of ``draft`` that ``apply`` would persist."""
++        ...
++
+     async def apply(
+         self, run_id: str, draft: DurableRuntimeEventDraft
+     ) -> StoredRuntimeEvent:
+@@ -1237,7 +1241,7 @@ class _LedgerMixin[TxnT]:
+     ) -> StoredRuntimeEvent:
+         if isinstance(draft, MessageRewriteAnchorDraft | MessageRewriteMessageDraft):
+             raise LedgerError("message rewrite events must be written with apply_many")
+-        draft = self._redact(draft)
++        draft = self.redact(draft)
+         return await self._transact(run_id, draft)
+ 
+     async def apply_many(
+@@ -1251,7 +1255,7 @@ class _LedgerMixin[TxnT]:
+         notice and ``run.interrupted`` facts. Each draft is reduced against the
+         running view so ordering invariants still hold within the batch.
+         """
+-        redacted = [self._redact(draft) for draft in drafts]
++        redacted = [self.redact(draft) for draft in drafts]
+         _validate_rewrite_draft_batch(redacted)
+         return await self._transact_many(run_id, redacted)
+ 
+@@ -1260,7 +1264,8 @@ class _LedgerMixin[TxnT]:
+         await self.apply(run_id, RunCreatedDraft(query=query))
+         return await self.get_run(run_id)
+ 
+-    def _redact(self, draft: DurableRuntimeEventDraft) -> DurableRuntimeEventDraft:
++    def redact(self, draft: DurableRuntimeEventDraft) -> DurableRuntimeEventDraft:
++        """The form of ``draft`` that ``apply`` would persist."""
+         if self._redactor is None:
+             return draft
+         return self._redactor.redact_event(draft)
+diff --git a/tests/test_agui_spike.py b/tests/test_agui_spike.py
+index d7c45a8..70ad166 100644
+--- a/tests/test_agui_spike.py
++++ b/tests/test_agui_spike.py
+@@ -816,10 +816,30 @@ class AGUIM2Tests(unittest.TestCase):
+                 json={
+                     "runId": run_id,
+                     "toolCallId": "client-call-1",
+-                    "result": {"href": "http://localhost:3000/", "locale": "en-US"},
++                    # Same payload, different key order.
++                    "result": {"locale": "en-US", "href": "http://localhost:3000/"},
+                 },
+             )
+-            self.assertEqual(duplicate.status_code, 409, duplicate.text)
++            self.assertEqual(duplicate.status_code, 200, duplicate.text)
++            self.assertEqual(duplicate.json(), tool_result.json())
++            for different in (
++                {"result": {"href": "http://elsewhere/", "locale": "en-US"}},
++                {
++                    "result": {"href": "http://localhost:3000/", "locale": "en-US"},
++                    "outcome": "failed",
++                },
++            ):
++                conflict = client.post(
++                    "/tool_result",
++                    json={"runId": run_id, "toolCallId": "client-call-1", **different},
++                )
++                self.assertEqual(conflict.status_code, 409, conflict.text)
++            completions = [
++                event
++                for event in anyio.run(runtime.events, run_id)
++                if event.type == "tool.invocation_completed"
++            ]
++            self.assertEqual(len(completions), 1)
+             self.assertEqual(
+                 client.get(f"/threads/{run_id}/tool-requests").json()["requests"],
+                 [],
+@@ -954,6 +974,40 @@ class AGUIM2Tests(unittest.TestCase):
+         self.assertEqual(approvals[0]["preview"]["tool"], "shell")
+         self.assertEqual(approvals[0]["preview"]["args"]["command"], "pwd")
+ 
++    def test_approve_retry_is_idempotent_and_other_decision_conflicts(self) -> None:
++        for first, other in (("approved", "denied"), ("denied", "approved")):
++            with self.subTest(first=first):
++                runtime = self._approval_runtime()
++                run_id = f"run_approve_retry_{first}"
++                with TestClient(create_app(runtime)) as client:
++                    self._post_agent(
++                        client,
++                        {
++                            "threadId": run_id,
++                            "messages": [{"role": "user", "content": "where am I?"}],
++                        },
++                    )
++                    pending = client.get(f"/threads/{run_id}/approvals").json()
++                    body = {
++                        "approvalId": pending["approvals"][0]["approvalId"],
++                        "decision": first,
++                    }
++
++                    resolved = client.post("/approve", json=body)
++                    retried = client.post("/approve", json=body)
++                    conflict = client.post("/approve", json={**body, "decision": other})
++
++                self.assertEqual(resolved.status_code, 200, resolved.text)
++                self.assertEqual(retried.status_code, 200, retried.text)
++                self.assertEqual(retried.json(), resolved.json())
++                self.assertEqual(conflict.status_code, 409, conflict.text)
++                resolutions = [
++                    event.resolution
++                    for event in anyio.run(runtime.events, run_id)
++                    if event.type == "approval.resolved"
++                ]
++                self.assertEqual(resolutions, [first])
++
+     def test_reopening_waiting_approval_thread_returns_409_not_failed_stream(
+         self,
+     ) -> None:
+diff --git a/tests/test_runtime.py b/tests/test_runtime.py
+index 307b14e..bdd8c41 100644
+--- a/tests/test_runtime.py
++++ b/tests/test_runtime.py
+@@ -48,6 +48,7 @@ from knuth.core.runtime_events import (
+     InsertPosition,
+     ToolBatchClosedDraft,
+     ToolBatchPlannedDraft,
++    ToolInvocationAwaitingExternalResultDraft,
+     ToolInvocationCompletedDraft,
+     ToolInvocationStartedDraft,
+     ToolProposedDraft,
+@@ -1082,6 +1083,167 @@ async def _setup_awaiting_approval(ledger) -> str:
+     return run_id
+ 
+ 
++class IdempotentControlTests(unittest.TestCase):
++    """Retried and racing control calls: first writer wins, one durable fact."""
++
++    def _each_ledger(self, scenario) -> None:
++        with tempfile.TemporaryDirectory() as workspace:
++            ledgers = {
++                "memory": MemoryRunLedger(redactor=RegexSecretRedactor()),
++                "sqlite": SQLiteRunLedger(
++                    Path(workspace) / "knuth.db", redactor=RegexSecretRedactor()
++                ),
++            }
++            for name, ledger in ledgers.items():
++                with self.subTest(ledger=name):
++                    runtime = build_memory_runtime(
++                        ScriptedInferenceClient([]), InferenceConfig(), ledger=ledger
++                    )
++                    anyio.run(scenario, runtime, ledger)
++
++    @staticmethod
++    async def _race(*calls) -> tuple[list, list[LedgerError]]:
++        succeeded: list = []
++        conflicts: list[LedgerError] = []
++
++        async def attempt(call) -> None:
++            try:
++                succeeded.append(await call())
++            except LedgerError as exc:
++                conflicts.append(exc)
++
++        async with anyio.create_task_group() as tg:
++            for call in calls:
++                tg.start_soon(attempt, call)
++        return succeeded, conflicts
++
++    @staticmethod
++    async def _count(ledger, run_id: str, event_type: str) -> int:
++        events = await ledger.list_events(run_id)
++        return sum(event.type == event_type for event in events)
++
++    @staticmethod
++    async def _waiting_tool_result(ledger) -> str:
++        run_id = await _setup_awaiting_approval(ledger)
++        await ledger.apply(
++            run_id,
++            ApprovalResolvedDraft(
++                approval_id=f"appr_{run_id}_c1", resolution="approved"
++            ),
++        )
++        await ledger.apply(run_id, RunResumedDraft(cause="user_resume"))
++        invocation = await ledger.get_invocation("c1")
++        await ledger.apply(
++            run_id,
++            ToolInvocationAwaitingExternalResultDraft(
++                tool_call_id="c1",
++                tool_name=invocation.tool_name,
++                args=invocation.args,
++            ),
++        )
++        return run_id
++
++    def test_same_decision_retry_keeps_first_resolution(self) -> None:
++        async def scenario(runtime, ledger) -> None:
++            run_id = await _setup_awaiting_approval(ledger)
++            approval_id = f"appr_{run_id}_c1"
++            await ledger.apply(
++                run_id,
++                ApprovalResolvedDraft(
++                    approval_id=approval_id,
++                    resolution="approved",
++                    resolved_by="alice",
++                ),
++            )
++            first = await ledger.get_approval(approval_id)
++
++            self.assertEqual(await runtime.approve(approval_id), first)
++            with self.assertRaises(LedgerError):
++                await runtime.deny(approval_id)
++
++            self.assertEqual(await ledger.get_approval(approval_id), first)
++            self.assertEqual(first.resolved_by, "alice")
++            self.assertEqual(await self._count(ledger, run_id, "approval.resolved"), 1)
++
++        self._each_ledger(scenario)
++
++    def test_concurrent_decisions_have_one_winner(self) -> None:
++        async def scenario(runtime, ledger) -> None:
++            run_id = await _setup_awaiting_approval(ledger)
++            approval_id = f"appr_{run_id}_c1"
++
++            succeeded, conflicts = await self._race(
++                lambda: runtime.approve(approval_id),
++                lambda: runtime.deny(approval_id),
++            )
++
++            self.assertEqual((len(succeeded), len(conflicts)), (1, 1))
++            self.assertEqual(await ledger.get_approval(approval_id), succeeded[0])
++            self.assertEqual(await self._count(ledger, run_id, "approval.resolved"), 1)
++
++        self._each_ledger(scenario)
++
++    def test_concurrent_identical_decisions_both_succeed(self) -> None:
++        async def scenario(runtime, ledger) -> None:
++            run_id = await _setup_awaiting_approval(ledger)
++            approval_id = f"appr_{run_id}_c1"
++
++            succeeded, conflicts = await self._race(
++                lambda: runtime.approve(approval_id),
++                lambda: runtime.approve(approval_id),
++            )
++
++            self.assertEqual((len(succeeded), len(conflicts)), (2, 0))
++            self.assertEqual(succeeded[0], succeeded[1])
++            self.assertEqual(await self._count(ledger, run_id, "approval.resolved"), 1)
++
++        self._each_ledger(scenario)
++
++    def test_tool_result_retry_is_idempotent_even_when_redacted(self) -> None:
++        async def scenario(runtime, ledger) -> None:
++            run_id = await self._waiting_tool_result(ledger)
++            secret = "sk-" + "a" * 24
++
++            def submit(outcome="succeeded", observation=f"token {secret}"):
++                return runtime.submit_tool_result(run_id, "c1", outcome, observation)
++
++            first = await submit()
++            self.assertEqual(await submit(), first)
++            with self.assertRaises(LedgerError):
++                await submit(observation="something else")
++            with self.assertRaises(LedgerError):
++                await submit(outcome="failed")
++
++            self.assertEqual(
++                await self._count(ledger, run_id, "tool.invocation_completed"), 1
++            )
++            events = await ledger.list_events(run_id)
++            self.assertNotIn(secret, events[-1].model_dump_json())
++
++        self._each_ledger(scenario)
++
++    def test_concurrent_tool_results(self) -> None:
++        for second, expected in (("one", (2, 0)), ("two", (1, 1))):
++
++            async def scenario(runtime, ledger) -> None:
++                run_id = await self._waiting_tool_result(ledger)
++
++                def submit(observation):
++                    return lambda: runtime.submit_tool_result(
++                        run_id, "c1", "succeeded", observation
++                    )
++
++                succeeded, conflicts = await self._race(submit("one"), submit(second))
++
++                self.assertEqual((len(succeeded), len(conflicts)), expected)
++                self.assertEqual(
++                    await self._count(ledger, run_id, "tool.invocation_completed"), 1
++                )
++
++            with self.subTest(second=second):
++                self._each_ledger(scenario)
++
++
+ class ScriptedInferenceClient:
+     model = "scripted-model"
+ 

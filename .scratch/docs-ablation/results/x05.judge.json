@@ -1,0 +1,1 @@
+{"worker": "x05", "judge": 9, "reason": "幂等逻辑放在 AgentRuntime 的 resolve 层，依靠 ledger 事务内的拒绝实现 first-writer-wins，HTTP 层的 /approve 补上了 409 映射；redact 公开化是按存储形态比对所必需的小改动，README 的增补也很简短；测试覆盖 memory/sqlite 两种 ledger 下的并发相同提交（只写一条事件）、相反决定恰有一个胜者、冲突结果不写入、脱敏后重试匹配，旧的 409 断言改为 200 加冲突用例而没有删除；扣分点是工具结果比对靠全量扫描 list_events，略重，HTTP 层 tool_result 的 409 也依赖既有映射，没有在本 diff 中显式核对。"}

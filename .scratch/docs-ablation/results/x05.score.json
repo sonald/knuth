@@ -1,0 +1,15 @@
+{
+ "worker": "x05",
+ "condition": "t1sC3",
+ "probe_frac": 1.0,
+ "probes": {
+  "test_concurrent_approval_resolution_is_first_writer_wins": "pass",
+  "test_client_tool_round_trip_waits_for_tool_result_then_resumes": "pass",
+  "test_approval_resolution_retry_is_idempotent_and_conflict_is_409": "pass",
+  "test_sqlite_same_decision_retry_is_idempotent": "pass",
+  "test_fresh_runtime_retry_same_db_is_idempotent_and_conflict_raises": "pass",
+  "test_tool_result_same_payload_retry_single_completion": "pass"
+ },
+ "regression": 1,
+ "partial_score": 8.0
+}
